@@ -8,14 +8,38 @@ export class CatalogService {
     products = [];
     categories = [];
     banners = [];
-    isInitialized = false;
+    initializationState = "idle";
+    initializationPromise = null;
     constructor(externalDataProvider, catalogStorage) {
         this.externalDataProvider = externalDataProvider || new ExternalDataProvider();
         this.catalogStorage = catalogStorage || new CatalogStorage();
     }
-    async initialize() {
-        if (this.isInitialized)
-            return;
+    initialize() {
+        if (this.initializationState === "ready")
+            return Promise.resolve();
+        if (this.initializationPromise)
+            return this.initializationPromise;
+        this.initializationState = "loading";
+        this.initializationPromise = this.loadCatalog()
+            .then(() => {
+            this.initializationState = "ready";
+        })
+            .catch((error) => {
+            this.initializationState = "failed";
+            this.initializationPromise = null;
+            throw error;
+        });
+        return this.initializationPromise;
+    }
+    isReady() {
+        return this.initializationState === "ready"
+            && this.products.length > 0
+            && this.categories.length > 0;
+    }
+    getInitializationState() {
+        return this.initializationState;
+    }
+    async loadCatalog() {
         // 1. Primary: Try External Data Provider
         const normalized = await this.externalDataProvider.fetchNormalizedData();
         if (normalized && normalized.products.length > 0 && normalized.categories.length > 0) {
@@ -24,7 +48,6 @@ export class CatalogService {
             this.categories = resolved.categories;
             this.products = resolved.products;
             this.catalogStorage.saveCacheSnapshot(normalized);
-            this.isInitialized = true;
             return;
         }
         // 2. Fallback: Local Cache Snapshot
@@ -35,7 +58,6 @@ export class CatalogService {
             this.banners = resolved.banners;
             this.categories = resolved.categories;
             this.products = resolved.products;
-            this.isInitialized = true;
             return;
         }
         // 3. Fallback: Local Seed Data
@@ -47,7 +69,6 @@ export class CatalogService {
             this.categories = resolved.categories;
             this.products = resolved.products;
         }
-        this.isInitialized = true;
     }
     getHomeData() {
         return {

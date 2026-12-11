@@ -10,6 +10,7 @@ const runtimeStorageDir = path.join(__dirname, "temp_runtime_storage");
 fs.rmSync(runtimeStorageDir, { recursive: true, force: true });
 process.env.AVENRA_CHECKOUT_STORAGE_DIR = path.join(runtimeStorageDir, "checkout");
 process.env.AVENRA_AUTH_STORAGE_DIR = path.join(runtimeStorageDir, "auth");
+process.env.AVENRA_CATALOG_CACHE_DIR = path.join(runtimeStorageDir, "catalog");
 
 const { createApp } = await import("../app.js");
 const { CheckoutService } = await import("../services/checkoutService.js");

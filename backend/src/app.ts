@@ -5,12 +5,28 @@ import { fileURLToPath } from "url";
 import { v1Router } from "./routes/v1Routes.js";
 import { sendError } from "./utils/error.js";
 import { config } from "./config/index.js";
+import { catalogService as defaultCatalogService } from "./services/catalogService.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export function createApp(): Express {
+export function createApp(catalog = defaultCatalogService): Express {
   const app = express();
+
+  app.get("/ready", (_req: Request, res: Response) => {
+    const state = catalog.getInitializationState();
+    if (catalog.isReady()) {
+      res.status(200).json({ status: "ready", catalog: catalog.getCatalogSummary() });
+      return;
+    }
+
+    res.setHeader("Retry-After", "5");
+    if (state === "failed" || state === "ready") {
+      res.status(503).json({ status: "unavailable" });
+      return;
+    }
+    res.status(503).json({ status: "starting" });
+  });
 
   app.use(cors({
     origin: config.allowedOrigins,

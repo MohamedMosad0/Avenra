@@ -10,7 +10,8 @@ export class CatalogService {
   private products: Product[] = [];
   private categories: Category[] = [];
   private banners: Banner[] = [];
-  private isInitialized = false;
+  private initializationState: "idle" | "loading" | "ready" | "failed" = "idle";
+  private initializationPromise: Promise<void> | null = null;
 
   constructor(
     externalDataProvider?: IExternalDataProvider,
@@ -20,8 +21,35 @@ export class CatalogService {
     this.catalogStorage = catalogStorage || new CatalogStorage();
   }
 
-  public async initialize(): Promise<void> {
-    if (this.isInitialized) return;
+  public initialize(): Promise<void> {
+    if (this.initializationState === "ready") return Promise.resolve();
+    if (this.initializationPromise) return this.initializationPromise;
+
+    this.initializationState = "loading";
+    this.initializationPromise = this.loadCatalog()
+      .then(() => {
+        this.initializationState = "ready";
+      })
+      .catch((error: unknown) => {
+        this.initializationState = "failed";
+        this.initializationPromise = null;
+        throw error;
+      });
+
+    return this.initializationPromise;
+  }
+
+  public isReady(): boolean {
+    return this.initializationState === "ready"
+      && this.products.length > 0
+      && this.categories.length > 0;
+  }
+
+  public getInitializationState(): "idle" | "loading" | "ready" | "failed" {
+    return this.initializationState;
+  }
+
+  private async loadCatalog(): Promise<void> {
 
     // 1. Primary: Try External Data Provider
     const normalized = await this.externalDataProvider.fetchNormalizedData();
@@ -31,7 +59,6 @@ export class CatalogService {
       this.categories = resolved.categories;
       this.products = resolved.products;
       this.catalogStorage.saveCacheSnapshot(normalized);
-      this.isInitialized = true;
       return;
     }
 
@@ -43,7 +70,6 @@ export class CatalogService {
       this.banners = resolved.banners;
       this.categories = resolved.categories;
       this.products = resolved.products;
-      this.isInitialized = true;
       return;
     }
 
@@ -56,7 +82,6 @@ export class CatalogService {
       this.categories = resolved.categories;
       this.products = resolved.products;
     }
-    this.isInitialized = true;
   }
 
   public getHomeData(): { banners: Banner[]; categories: Category[]; featuredProducts: Product[] } {
