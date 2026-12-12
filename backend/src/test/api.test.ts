@@ -1,13 +1,9 @@
 import { Server } from "http";
 import fs from "fs";
+import os from "os";
 import path from "path";
-import { fileURLToPath } from "url";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const runtimeStorageDir = path.join(__dirname, "temp_runtime_storage");
-
-fs.rmSync(runtimeStorageDir, { recursive: true, force: true });
+const runtimeStorageDir = fs.mkdtempSync(path.join(os.tmpdir(), "avenra-api-test-"));
 process.env.AVENRA_CHECKOUT_STORAGE_DIR = path.join(runtimeStorageDir, "checkout");
 process.env.AVENRA_AUTH_STORAGE_DIR = path.join(runtimeStorageDir, "auth");
 process.env.AVENRA_CATALOG_CACHE_DIR = path.join(runtimeStorageDir, "catalog");
@@ -493,8 +489,7 @@ async function runTests() {
 
     // 11. Persistence and Restart Safe Idempotency
     console.log("Test 11: Persistence and Restart Safe Idempotency");
-    const restartStorageDir = path.join(__dirname, "temp_checkout_storage");
-    fs.rmSync(restartStorageDir, { recursive: true, force: true });
+    const restartStorageDir = path.join(runtimeStorageDir, "restart-checkout");
     try {
       const restartRequest = {
         quoteId: "",

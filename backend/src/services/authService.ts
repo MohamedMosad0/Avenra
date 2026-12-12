@@ -11,6 +11,7 @@ import {
   UserRecord,
 } from "../models/index.js";
 import { generateToken, hashPassword, hashToken, verifyPassword } from "../utils/auth.js";
+import { writeJsonAtomically } from "../utils/atomicJson.js";
 import { AppError } from "../utils/error.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -35,6 +36,9 @@ const MINIMUM_PASSWORD_LENGTH = 10;
 const MAX_SIGN_IN_FAILURES = 5;
 const SIGN_IN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_SIGN_IN_ATTEMPT_ENTRIES = 10_000;
+const DEFAULT_DEMO_EMAIL = "demo@avenra.app";
+// Public fallback for the built-in demo account; deployments can override it with AVENRA_DEMO_PASSWORD.
+const DEFAULT_DEMO_PASSWORD = "AvenraDemo2026!";
 
 interface SignInAttempt {
   failureCount: number;
@@ -48,6 +52,7 @@ export class AuthService {
   private sessions: Map<string, AuthSession> = new Map(); // token hash -> AuthSession
   private signInAttempts: Map<string, SignInAttempt> = new Map();
   private isLoaded = false;
+  private userStoreQuarantined = false;
 
   constructor(private customStorageDir?: string) {
     this.initializeStorage();
@@ -68,21 +73,15 @@ export class AuthService {
     const paths = this.getStoragePaths();
 
     try {
-      if (!fs.existsSync(paths.dir)) {
-        fs.mkdirSync(paths.dir, { recursive: true });
-      }
-
+      if (!fs.existsSync(paths.dir)) fs.mkdirSync(paths.dir, { recursive: true });
       this.migrateLegacyUsers(paths);
+    } catch (error) {
+      console.error("[AuthService] Failed to prepare auth storage directory or migrate legacy files.", error);
+    }
 
-      if (fs.existsSync(paths.users)) {
-        const raw = fs.readFileSync(paths.users, "utf-8");
-        const list: UserRecord[] = JSON.parse(raw);
-        for (const u of list) {
-          this.users.set(u.id, u);
-          this.emailIndex.set(u.email.toLowerCase(), u.id);
-        }
-      }
+    if (fs.existsSync(paths.users)) this.loadUsers(paths.users);
 
+    try {
       if (fs.existsSync(paths.sessions)) {
         const raw = fs.readFileSync(paths.sessions, "utf-8");
         const list: AuthSession[] = JSON.parse(raw);
@@ -93,14 +92,96 @@ export class AuthService {
         }
       }
 
-      if (this.pruneExpiredSessions()) {
-        this.persistSessions();
-      }
-
-      this.isLoaded = true;
     } catch (error) {
-      console.error("[AuthService] Error loading storage files:", error);
-      this.isLoaded = true;
+      console.error("[AuthService] Error loading auth session file.", error);
+    }
+
+    try {
+      if (this.pruneExpiredSessions()) this.persistSessions();
+    } catch (error) {
+      console.error("[AuthService] Failed to persist pruned auth sessions.", error);
+    }
+
+    this.isLoaded = true;
+
+    this.seedDemoUser();
+    let writable = false;
+    try {
+      if (fs.statSync(paths.dir).isDirectory()) {
+        fs.accessSync(paths.dir, fs.constants.W_OK);
+        writable = !this.userStoreQuarantined;
+      }
+    } catch {
+      writable = false;
+    }
+    console.info("[AuthService] Storage initialized", {
+      directory: paths.dir,
+      writable,
+      usersLoaded: this.users.size - (this.demoSeeded ? 1 : 0),
+    });
+  }
+
+  private demoSeeded = false;
+
+  private loadUsers(usersPath: string): void {
+    try {
+      const raw = fs.readFileSync(usersPath, "utf-8");
+      const list: UserRecord[] = JSON.parse(raw);
+      for (const user of list) {
+        this.users.set(user.id, user);
+        this.emailIndex.set(user.email.toLowerCase(), user.id);
+      }
+    } catch (error) {
+      this.users.clear();
+      this.emailIndex.clear();
+      console.error("[AuthService] User store could not be read or parsed; preserving a quarantined copy.");
+      try {
+        const quarantinePath = this.getCorruptUsersPath(usersPath);
+        fs.renameSync(usersPath, quarantinePath);
+      } catch (renameError) {
+        this.userStoreQuarantined = true;
+        console.error("[AuthService] Failed to quarantine unreadable user store; user-store writes are disabled.", renameError);
+      }
+      if (error instanceof SyntaxError) {
+        console.error("[AuthService] users.json contains invalid JSON.");
+      }
+    }
+  }
+
+  private getCorruptUsersPath(usersPath: string): string {
+    const basePath = `${usersPath}.corrupt.${Date.now()}`;
+    let candidate = basePath;
+    let suffix = 1;
+    while (fs.existsSync(candidate)) {
+      candidate = `${basePath}.${suffix}`;
+      suffix += 1;
+    }
+    return candidate;
+  }
+
+  private seedDemoUser(): void {
+    const email = (process.env.AVENRA_DEMO_EMAIL || DEFAULT_DEMO_EMAIL).trim().toLowerCase();
+    const password = process.env.AVENRA_DEMO_PASSWORD || DEFAULT_DEMO_PASSWORD;
+    if (this.emailIndex.has(email)) return;
+
+    const now = new Date().toISOString();
+    const user: UserRecord = {
+      id: "usr_" + crypto.randomBytes(12).toString("hex"),
+      fullName: "Avenra Demo",
+      email,
+      passwordHash: hashPassword(password),
+      mobileNumber: "",
+      address: "",
+      createdAt: now,
+    };
+    this.users.set(user.id, user);
+    this.emailIndex.set(email, user.id);
+    this.demoSeeded = true;
+
+    try {
+      this.persistUsers();
+    } catch {
+      console.warn("[AuthService] Demo user persistence failed; keeping the seeded account in memory for this process.");
     }
   }
 
@@ -131,13 +212,17 @@ export class AuthService {
   private persistUsers(): void {
     const paths = this.getStoragePaths();
     try {
+      if (this.userStoreQuarantined) {
+        throw new Error("User store is quarantined because its corrupt copy could not be preserved.");
+      }
       if (!fs.existsSync(paths.dir)) {
         fs.mkdirSync(paths.dir, { recursive: true });
       }
       const data = Array.from(this.users.values());
-      fs.writeFileSync(paths.users, JSON.stringify(data, null, 2), "utf-8");
+      writeJsonAtomically(paths.users, data);
     } catch (error) {
       console.error("[AuthService] Failed to persist users:", error);
+      throw error;
     }
   }
 
@@ -148,9 +233,10 @@ export class AuthService {
         fs.mkdirSync(paths.dir, { recursive: true });
       }
       const data = Array.from(this.sessions.values());
-      fs.writeFileSync(paths.sessions, JSON.stringify(data, null, 2), "utf-8");
+      writeJsonAtomically(paths.sessions, data);
     } catch (error) {
       console.error("[AuthService] Failed to persist sessions:", error);
+      throw error;
     }
   }
 
@@ -210,9 +296,20 @@ export class AuthService {
 
     this.users.set(userId, userRecord);
     this.emailIndex.set(email, userId);
-    this.persistUsers();
+    try {
+      this.persistUsers();
+    } catch {
+      this.users.delete(userId);
+      this.emailIndex.delete(email);
+      throw new AppError(503, "SERVICE_UNAVAILABLE", "Account could not be saved. Please try again.");
+    }
 
-    const token = this.createSession(userId);
+    let token: string;
+    try {
+      token = this.createSession(userId);
+    } catch {
+      throw new AppError(503, "SERVICE_UNAVAILABLE", "Account session could not be saved. Please try again.");
+    }
 
     return {
       user: this.toPublicUser(userRecord),
@@ -367,7 +464,12 @@ export class AuthService {
     };
 
     this.sessions.set(session.tokenHash, session);
-    this.persistSessions();
+    try {
+      this.persistSessions();
+    } catch (error) {
+      this.sessions.delete(session.tokenHash);
+      throw error;
+    }
     return token;
   }
 

@@ -1,21 +1,21 @@
-import { createApp } from "../app.js";
 import { Server } from "http";
-import { AuthService } from "../services/authService.js";
 import fs from "fs";
+import os from "os";
 import path from "path";
-import { fileURLToPath } from "url";
+const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), "avenra-auth-test-"));
+process.env.AVENRA_AUTH_STORAGE_DIR = path.join(testRoot, "singleton-auth");
+process.env.AVENRA_DEMO_EMAIL = "demo-auth-test@example.invalid";
+process.env.AVENRA_DEMO_PASSWORD = "SyntheticDemoPassword123!";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const [{ createApp }, { AuthService }] = await Promise.all([
+  import("../app.js"),
+  import("../services/authService.js"),
+]);
 
 async function runAuthTests() {
   console.log("--- Starting Avenra Auth Verification Suite ---");
 
-  // Create isolated temp storage dir for test
-  const testStorageDir = path.join(__dirname, "temp_auth_storage");
-  if (fs.existsSync(testStorageDir)) {
-    fs.rmSync(testStorageDir, { recursive: true, force: true });
-  }
+  const testStorageDir = path.join(testRoot, "restart-auth");
 
   const app = createApp();
   const server: Server = app.listen(3003);
@@ -341,12 +341,72 @@ async function runAuthTests() {
     }
     console.log("  PASSED");
 
+    // 11. Failed writes must not leave a usable ghost signup in memory.
+    console.log("Test 11: Failed user persistence returns 503 and rolls back the user");
+    const blockedStoragePath = path.join(testRoot, "not-a-directory");
+    fs.writeFileSync(blockedStoragePath, "block");
+    const blockedService = new AuthService(blockedStoragePath);
+    let signupError: any;
+    try {
+      blockedService.signUp({
+        fullName: "Write Failure User",
+        email: "write-failure@example.invalid",
+        password: "WriteFailurePassword123",
+      });
+    } catch (error) {
+      signupError = error;
+    }
+    if (signupError?.statusCode !== 503 || signupError?.code !== "SERVICE_UNAVAILABLE") {
+      throw new Error("Failed user persistence did not return SERVICE_UNAVAILABLE");
+    }
+    let ghostSigninError: any;
+    try {
+      blockedService.signIn({ email: "write-failure@example.invalid", password: "WriteFailurePassword123" });
+    } catch (error) {
+      ghostSigninError = error;
+    }
+    if (ghostSigninError?.statusCode !== 401) {
+      throw new Error("User remained usable after failed persistence");
+    }
+    console.log("  PASSED");
+
+    // 12. Corrupt user data is preserved under a timestamped quarantine name.
+    console.log("Test 12: Corrupt users.json is quarantined before seeding");
+    const corruptDir = path.join(testRoot, "corrupt-auth");
+    fs.mkdirSync(corruptDir, { recursive: true });
+    const corruptContents = "not valid user JSON";
+    fs.writeFileSync(path.join(corruptDir, "users.json"), corruptContents);
+    new AuthService(corruptDir);
+    const quarantinedFiles = fs.readdirSync(corruptDir).filter((name) => name.startsWith("users.json.corrupt."));
+    if (quarantinedFiles.length !== 1 || fs.readFileSync(path.join(corruptDir, quarantinedFiles[0]), "utf-8") !== corruptContents) {
+      throw new Error("Corrupt users.json was not preserved in a timestamped quarantine file");
+    }
+    console.log("  PASSED");
+
+    // 13. Demo seed is stable across service restarts.
+    console.log("Test 13: Demo account is seeded once and preserved on restart");
+    const demoDir = path.join(testRoot, "demo-auth");
+    const demoService1 = new AuthService(demoDir);
+    const demoDiskBefore = fs.readFileSync(path.join(demoDir, "users.json"), "utf-8");
+    const demoUsersBefore = JSON.parse(demoDiskBefore);
+    const demoUserBefore = demoUsersBefore.find((user: any) => user.email === process.env.AVENRA_DEMO_EMAIL);
+    const demoService2 = new AuthService(demoDir);
+    const demoDiskAfter = fs.readFileSync(path.join(demoDir, "users.json"), "utf-8");
+    const demoUsersAfter = JSON.parse(demoDiskAfter);
+    const demoUserAfter = demoUsersAfter.find((user: any) => user.email === process.env.AVENRA_DEMO_EMAIL);
+    const demoSignin = demoService2.signIn({
+      email: process.env.AVENRA_DEMO_EMAIL!,
+      password: process.env.AVENRA_DEMO_PASSWORD!,
+    });
+    if (demoUsersBefore.length !== 1 || demoUsersAfter.length !== 1 || JSON.stringify(demoUserBefore) !== JSON.stringify(demoUserAfter) || !demoSignin.user) {
+      throw new Error("Demo account was missing, duplicated, changed, or could not sign in after restart");
+    }
+    console.log("  PASSED");
+
     console.log("--- ALL AUTH INTEGRATION TESTS PASSED SUCCESSFULLY! ---");
   } finally {
     server.close();
-    if (fs.existsSync(testStorageDir)) {
-      fs.rmSync(testStorageDir, { recursive: true, force: true });
-    }
+    fs.rmSync(testRoot, { recursive: true, force: true });
   }
 }
 
