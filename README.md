@@ -8,6 +8,7 @@ Avenra is an Android e-commerce application built with Jetpack Compose. It suppo
 - Product catalog, categories, search, filtering, and product details
 - Local wishlist and cart management
 - Standard and Express checkout with server-side stock and price validation
+- Authenticated order history, scoped to the signed-in user's account
 - Loading, empty, error, and network failure handling
 
 ## Tech Stack
@@ -36,12 +37,16 @@ The Android app uses MVVM with repositories coordinating remote API calls and lo
 
 The backend is authoritative for checkout pricing and stock. The app requests a checkout quote, then creates the order only after the server validates the quote and current stock. Order creation uses an idempotency key to safely handle retries.
 
+## Order History
+
+Signed-in users can view their previous orders. The backend requires authentication and returns only orders associated with the authenticated account; orders without a verified user association are not exposed in account history.
+
 ## Testing & Build
 
 - Android unit tests
 - Backend API tests
 - Debug builds verified locally
-- GitHub Actions CI/CD
+- GitHub Actions CI for unit tests and debug builds
 - Signed APK release workflow
 
 ## Screenshots

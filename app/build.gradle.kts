@@ -75,7 +75,7 @@ android {
 
     buildTypes {
         debug {
-            // Local development uses ADB reverse to the HTTP backend by default, with optional override.
+            // Debug builds use the public Bonto HTTPS API by default. Override the URL with AVENRA_DEBUG_BASE_URL.
             buildConfigField("String", "BASE_URL", "\"$debugApiBaseUrl\"")
         }
         release {
