@@ -8,8 +8,13 @@ export interface PersistedIdempotencyRecord {
   scopeKey: string;
 }
 
+export interface StoredOrder extends Order {
+  // Orders persisted before history was introduced have no verified owner.
+  userId?: string;
+}
+
 export interface PersistedCheckoutState {
-  orders: Order[];
+  orders: StoredOrder[];
   idempotencyRecords: PersistedIdempotencyRecord[];
   reservedQuantities: Record<string, number>;
 }

@@ -6,6 +6,7 @@ import com.avenra.app.data.remote.dto.CheckoutQuoteRequestDto
 import com.avenra.app.data.remote.dto.CheckoutQuoteResponseDto
 import com.avenra.app.data.remote.dto.CreateOrderRequestDto
 import com.avenra.app.data.remote.dto.HomeResponseDto
+import com.avenra.app.data.remote.dto.OrderHistoryResponseDto
 import com.avenra.app.data.remote.dto.OrderResponseDto
 import com.avenra.app.data.remote.dto.ProductDetailResponseDto
 import com.avenra.app.data.remote.dto.ProfileResponseDto
@@ -62,6 +63,11 @@ interface ApiService {
         @Header("Authorization") token: String,
         @Body request: CheckoutQuoteRequestDto
     ): CheckoutQuoteResponseDto
+
+    @GET("v1/orders")
+    suspend fun getOrderHistory(
+        @Header("Authorization") token: String
+    ): OrderHistoryResponseDto
 
     @POST("v1/orders")
     suspend fun createOrder(

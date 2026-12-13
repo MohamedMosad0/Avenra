@@ -9,7 +9,7 @@ import {
 } from "../models/index.js";
 import { AppError } from "../utils/error.js";
 import { CatalogService, catalogService as defaultCatalogService } from "./catalogService.js";
-import { CheckoutStorage, PersistedCheckoutState } from "./checkoutStorage.js";
+import { CheckoutStorage, PersistedCheckoutState, StoredOrder } from "./checkoutStorage.js";
 
 interface StoredQuote {
   quote: CheckoutQuote;
@@ -29,7 +29,7 @@ export class CheckoutService {
   private catalogService: CatalogService;
   private storage: CheckoutStorage;
   private quotes = new Map<string, StoredQuote>();
-  private orders = new Map<string, Order>();
+  private orders = new Map<string, StoredOrder>();
   private idempotencyKeys = new Map<string, IdempotencyRecord>();
   private reservedQuantities = new Map<string, number>();
   private stockReconciled = false;
@@ -152,6 +152,15 @@ export class CheckoutService {
     return this.quotes.get(quoteId)?.quote;
   }
 
+  public getOrderHistory(userId: string) {
+    return Array.from(this.orders.values())
+      .filter(order => !!order.userId && order.userId === userId)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .map(({ orderId, orderReference, status, finalTotal, currency, createdAt, items }) => ({
+        orderId, orderReference, status, finalTotal, currency, createdAt, items,
+      }));
+  }
+
   public createOrder(
     request: CreateOrderRequest,
     idempotencyKey: string | undefined,
@@ -178,7 +187,10 @@ export class CheckoutService {
         throw new AppError(409, "DUPLICATE_REQUEST", "Idempotency-Key was already used for a different order request.");
       }
       const existingOrder = this.orders.get(existingRecord.orderId);
-      if (existingOrder) return existingOrder;
+      if (existingOrder) {
+        const { userId: _owner, ...publicOrder } = existingOrder;
+        return publicOrder;
+      }
     }
 
     const storedQuote = this.quotes.get(request.quoteId);
@@ -222,7 +234,7 @@ export class CheckoutService {
 
     this.catalogService.reserveStock(quote.items);
     this.reserveQuantities(quote.items);
-    this.orders.set(order.orderId, order);
+    this.orders.set(order.orderId, { ...order, userId });
     this.idempotencyKeys.set(scopeKey, { orderId: order.orderId, requestHash });
 
     try {

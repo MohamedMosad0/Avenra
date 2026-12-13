@@ -22,6 +22,11 @@ function requireAuthentication(req, res, next) {
     res.locals.authUser = user;
     next();
 }
+// History reads existing order snapshots and does not need the live catalog.
+v1Router.get("/orders", requireAuthentication, (_req, res) => {
+    const orders = checkoutService.getOrderHistory(res.locals.authUser.id);
+    res.set("Cache-Control", "private, no-store").json({ orders });
+});
 // Ensure catalog data is initialized
 v1Router.use(async (req, res, next) => {
     try {

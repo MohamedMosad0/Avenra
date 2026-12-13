@@ -71,6 +71,8 @@ class AuthViewModelsTest {
         var revokeException: Exception? = null,
         var revokedTokens: MutableList<String> = mutableListOf()
     ) : ApiService {
+        override suspend fun getOrderHistory(token: String): Nothing = error("Unexpected history request")
+
         override suspend fun signUp(request: SignUpRequestDto): AuthResponseDto {
             if (!shouldSucceed) {
                 val errorBody = "{\"status\":\"error\",\"code\":\"$errorCode\",\"message\":\"$errorMessage\"}"

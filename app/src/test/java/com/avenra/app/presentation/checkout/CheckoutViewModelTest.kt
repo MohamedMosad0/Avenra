@@ -125,6 +125,8 @@ class CheckoutViewModelTest {
         val capturedIdempotencyKeys: MutableList<String> = mutableListOf(),
         var lastQuoteDeliveryMethod: String? = null
     ) : ApiService {
+        override suspend fun getOrderHistory(token: String): Nothing = error("Unexpected history request")
+
         override suspend fun createCheckoutQuote(token: String, request: CheckoutQuoteRequestDto): CheckoutQuoteResponseDto {
             lastQuoteDeliveryMethod = request.deliveryMethod
             if (!quoteShouldSucceed) {

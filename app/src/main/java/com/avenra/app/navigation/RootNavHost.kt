@@ -44,6 +44,7 @@ import com.avenra.app.presentation.cart.CartScreen
 import com.avenra.app.presentation.checkout.CheckoutScreen
 import com.avenra.app.presentation.categories.CategoriesScreen
 import com.avenra.app.presentation.home.HomeScreen
+import com.avenra.app.presentation.orders.OrderHistoryScreen
 import com.avenra.app.presentation.products.ProductListScreen
 import com.avenra.app.presentation.products.details.ProductDetailsScreen
 import com.avenra.app.presentation.wishlist.WishlistScreen
@@ -52,6 +53,7 @@ private const val HomeRoute = "home"
 private const val CategoriesRoute = "categories"
 private const val WishlistRoute = "wishlist"
 private const val AccountRoute = "account"
+private const val OrderHistoryRoute = "account/orders"
 private const val ProductsRoute = "products"
 private const val ProductDetailsRoute = "products/details"
 private const val CartRoute = "cart"
@@ -220,8 +222,14 @@ fun RootNavHost() {
             composable(AccountRoute) {
                 AccountScreen(
                     onNavigateToSignIn = { navController.navigate(SignInRoute) },
-                    onNavigateToSignUp = { navController.navigate(SignUpRoute) }
+                    onNavigateToSignUp = { navController.navigate(SignUpRoute) },
+                    onNavigateToOrders = {
+                        navController.navigate(OrderHistoryRoute) { launchSingleTop = true }
+                    }
                 )
+            }
+            composable(OrderHistoryRoute) {
+                OrderHistoryScreen(onBackClick = { navController.navigateUp() })
             }
             composable(SignInRoute) {
                 SignInScreen(

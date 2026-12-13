@@ -1,4 +1,7 @@
 import { Server } from "http";
+import assert from "node:assert/strict";
+import type { Order } from "../models/index.js";
+import { CheckoutStorage } from "../services/checkoutStorage.js";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -314,6 +317,7 @@ async function runTests() {
       body: JSON.stringify({
         quoteId: quoteStandard.quoteId,
         mockPaymentMethod: "MOCK_CARD",
+        userId: authData2.user.id, // client-supplied ownership must be ignored
         shippingAddress: baseAddress,
       }),
     });
@@ -366,6 +370,9 @@ async function runTests() {
       }),
     });
     const orderIdempRetry = (await resIdempRetry.json()) as any;
+    assert.equal(resIdempRetry.status, 201);
+    assert.ok(!("userId" in orderCard));
+    assert.deepEqual(orderIdempRetry, orderCard);
     if (orderIdempRetry.orderId !== orderCard.orderId) {
       throw new Error("Idempotency key failed to return identical order");
     }
@@ -385,6 +392,24 @@ async function runTests() {
     });
     if (resModifiedKey.status !== 409) throw new Error(`Expected 409 DUPLICATE_REQUEST on modified request, got ${resModifiedKey.status}`);
     assertErrorResponse(await resModifiedKey.json(), "DUPLICATE_REQUEST", "Modified Idempotency Request");
+    console.log("  PASSED");
+
+    console.log("Test 7b: Order history requires authentication and isolates users after replay");
+    const historyUrl = baseUrl + "/orders";
+    for (const headers of [new Headers(), new Headers({ Authorization: "Bearer invalid" })]) {
+      const denied = await fetch(historyUrl, { headers });
+      assert.equal(denied.status, 401);
+      assertErrorResponse(await denied.json(), "UNAUTHORIZED", "Order history");
+    }
+    const emptyHistory = await fetch(historyUrl + "?userId=" + authData.user.id, { headers: authHeaders2 });
+    assert.equal(emptyHistory.status, 200);
+    assert.deepEqual(await emptyHistory.json(), { orders: [] });
+    const history = await fetch(historyUrl + "?userId=" + authData2.user.id, { headers: authHeaders });
+    assert.equal(history.status, 200);
+    const summary = ({ orderId, orderReference, status, finalTotal, currency, createdAt, items }: Order) =>
+      ({ orderId, orderReference, status, finalTotal, currency, createdAt, items });
+    const expected = [orderCard, orderCod].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    assert.deepEqual(await history.json(), { orders: expected.map(summary) });
     console.log("  PASSED");
 
     // 8. Price Change Protection
@@ -506,12 +531,26 @@ async function runTests() {
       const sessionHash = hashToken(authData.token);
       const persistedOrder = serviceBeforeRestart.createOrder(restartRequest, "idemp_restart_001", authData.user.id, sessionHash);
 
+      // Mix in an older owned order, another owner's order and a legacy order.
+      const storage = new CheckoutStorage(restartStorageDir);
+      const state = storage.loadState()!;
+      const older = { ...persistedOrder, orderId: "older", createdAt: new Date(Date.now() - 60000).toISOString() };
+      const other = { ...persistedOrder, orderId: "other" };
+      const legacy = { ...persistedOrder, orderId: "legacy" };
+      assert.ok(!("userId" in persistedOrder));
+      state.orders.unshift({ ...older, userId: authData.user.id }, legacy, { ...other, userId: authData2.user.id });
+      storage.saveState(state);
+
       // Simulate service restart by creating a new CheckoutService reading from the same directory
       const serviceAfterRestart = new CheckoutService(restartStorageDir);
       const replayedOrder = serviceAfterRestart.createOrder(restartRequest, "idemp_restart_001", authData.user.id, sessionHash);
       if (replayedOrder.orderId !== persistedOrder.orderId) {
         throw new Error("Restart replay created a duplicate order");
       }
+      assert.deepEqual(replayedOrder, persistedOrder);
+      assert.deepEqual(serviceAfterRestart.getOrderHistory(authData.user.id), [summary(persistedOrder), summary(older)]);
+      assert.deepEqual(serviceAfterRestart.getOrderHistory(authData2.user.id), [summary(other)]);
+      assert.deepEqual(storage.loadState(), state);
     } finally {
       fs.rmSync(restartStorageDir, { recursive: true, force: true });
     }

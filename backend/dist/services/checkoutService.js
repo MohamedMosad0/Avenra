@@ -112,6 +112,14 @@ export class CheckoutService {
     getQuote(quoteId) {
         return this.quotes.get(quoteId)?.quote;
     }
+    getOrderHistory(userId) {
+        return Array.from(this.orders.values())
+            .filter(order => !!order.userId && order.userId === userId)
+            .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+            .map(({ orderId, orderReference, status, finalTotal, currency, createdAt, items }) => ({
+            orderId, orderReference, status, finalTotal, currency, createdAt, items,
+        }));
+    }
     createOrder(request, idempotencyKey, userId, sessionTokenHash) {
         if (this.prunePersistedState()) {
             this.persistState();
@@ -131,8 +139,10 @@ export class CheckoutService {
                 throw new AppError(409, "DUPLICATE_REQUEST", "Idempotency-Key was already used for a different order request.");
             }
             const existingOrder = this.orders.get(existingRecord.orderId);
-            if (existingOrder)
-                return existingOrder;
+            if (existingOrder) {
+                const { userId: _owner, ...publicOrder } = existingOrder;
+                return publicOrder;
+            }
         }
         const storedQuote = this.quotes.get(request.quoteId);
         if (!storedQuote || storedQuote.userId !== userId) {
@@ -171,7 +181,7 @@ export class CheckoutService {
         };
         this.catalogService.reserveStock(quote.items);
         this.reserveQuantities(quote.items);
-        this.orders.set(order.orderId, order);
+        this.orders.set(order.orderId, { ...order, userId });
         this.idempotencyKeys.set(scopeKey, { orderId: order.orderId, requestHash });
         try {
             this.persistState();

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -61,6 +62,7 @@ fun AccountScreen(
     modifier: Modifier = Modifier,
     onNavigateToSignIn: () -> Unit = {},
     onNavigateToSignUp: () -> Unit = {},
+    onNavigateToOrders: () -> Unit = {},
     viewModel: AccountViewModel = viewModel(
         factory = AccountViewModel.provideFactory(LocalContext.current)
     )
@@ -112,6 +114,7 @@ fun AccountScreen(
                 is AccountUiState.Success -> {
                     AccountProfileContent(
                         profile = state.profile,
+                        onOpenOrders = onNavigateToOrders,
                         onSignOut = { viewModel.signOut() },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -198,6 +201,7 @@ private fun UnauthenticatedAccountContent(
 @Composable
 private fun AccountProfileContent(
     profile: UserProfile,
+    onOpenOrders: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -263,6 +267,21 @@ private fun AccountProfileContent(
         )
 
         Spacer(modifier = Modifier.height(Spacing.large))
+
+        OutlinedButton(
+            onClick = onOpenOrders,
+            shape = RoundedCornerShape(40.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = Primary, modifier = Modifier.size(18.dp))
+            Text(
+                text = "Order History",
+                modifier = Modifier.padding(start = Spacing.small),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Primary
+            )
+        }
+        Spacer(modifier = Modifier.height(Spacing.medium))
 
         // Sign Out Button
         OutlinedButton(
