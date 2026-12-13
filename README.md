@@ -1,53 +1,156 @@
 # Avenra
 
-Avenra is an Android e-commerce application built with Jetpack Compose. It supports authentication, product discovery, wishlist and cart management, and a server-validated checkout flow through a lightweight supporting REST API.
+Avenra is an Android e-commerce application built with Kotlin and Jetpack Compose, backed by a supporting Node.js REST API. It demonstrates a feature-oriented MVVM approach, local persistence, authenticated user sessions, server-validated checkout, and order history.
 
 ## Features
 
-- Authentication, session restoration, sign-out, and session invalidation
-- Product catalog, categories, search, filtering, and product details
-- Local wishlist and cart management
-- Standard and Express checkout with server-side stock and price validation
-- Authenticated order history, scoped to the signed-in user's account
-- Loading, empty, error, and network failure handling
+- **Authentication:** Sign-up, sign-in, sign-out, profile retrieval, and persisted user sessions.
+- **Home & Catalog:** Home banners, featured products, categories, subcategories, and product search.
+- **Product Details:** Product information, image gallery, size/color variants, discounts, and stock availability.
+- **Wishlist:** Add, remove, and toggle saved products.
+- **Cart:** Local cart persistence, quantity updates, and product-variant snapshots.
+- **Checkout:** Shipping address validation, Standard/Express delivery, server-generated checkout quotes, and stock/price revalidation.
+- **Orders:** Authenticated order creation and account-scoped order history.
+- **UI States:** Loading, empty, error, and network failure states.
 
-## Tech Stack
+## Technology Stack
 
-**Android:** Kotlin, Jetpack Compose, MVVM, StateFlow, Retrofit, Room, Hilt, EncryptedSharedPreferences, Coil
+### Android
+- Kotlin
+- Jetpack Compose and Material 3
+- Feature-oriented MVVM
+- Kotlin Coroutines and Flow / StateFlow
+- Navigation Compose
+- Retrofit, OkHttp, and Gson
+- Room
+- EncryptedSharedPreferences (session storage)
+- Coil
 
-**Backend:** Node.js, TypeScript, Express, REST API
+### Supporting Backend
+- Node.js and TypeScript
+- Express
+- REST API
+- JSON-based seed/catalog and persistent order storage
 
-**CI/CD:** GitHub Actions
+### Engineering & CI
+- Gradle Kotlin DSL and Version Catalog
+- JDK 17
+- GitHub Actions
+- JUnit and kotlinx-coroutines-test (Android unit tests)
+
+> Dependency injection is not currently implemented with Hilt; repositories and ViewModel factories are constructed directly in the current codebase.
 
 ## Architecture
 
+The Android client follows a feature-oriented MVVM structure. UI screens observe immutable UI state exposed by ViewModels. ViewModels coordinate operations through repositories, which isolate remote API and local database access.
+
 ```text
-Compose UI
-    ↓
-ViewModel
-    ↓
-Repository
-    ↓
-Remote API / Local Data
+Jetpack Compose Screen
+        |
+        v
+     ViewModel
+   (StateFlow UI State)
+        |
+        v
+    Repository
+     /     \
+    v       v
+ Retrofit   Room
+    |
+    v
+ REST API
 ```
 
-The Android app uses MVVM with repositories coordinating remote API calls and local Room data. Cart and wishlist data are stored locally, while signed-in session data is stored using encrypted shared preferences.
+### Main Android package areas
 
-## Checkout
+- `presentation/` — Feature screens, ViewModels, and UI state.
+- `domain/model/` — App-facing models and result types.
+- `data/remote/` — Retrofit API definitions and network DTOs.
+- `data/repository/` — Data coordination and mapping.
+- `data/local/` — Room database, DAOs, entities, and session storage.
+- `navigation/` — Compose navigation graph.
+- `ui/` — Shared UI components, foundations, and theme.
 
-The backend is authoritative for checkout pricing and stock. The app requests a checkout quote, then creates the order only after the server validates the quote and current stock. Order creation uses an idempotency key to safely handle retries.
+This is a pragmatic MVVM implementation with domain models and repository boundaries; it does not currently use a separate use-case layer or a full multi-module Clean Architecture setup.
 
-## Order History
+## Application Lifecycle & Data Persistence
 
-Signed-in users can view their previous orders. The backend requires authentication and returns only orders associated with the authenticated account; orders without a verified user association are not exposed in account history.
+1. **Process start:** `MainActivity` sets the Compose content and launches the root navigation host.
+2. **Initial destination:** The navigation graph starts at Home.
+3. **Session restoration:** The session storage loads the previously saved user profile and token from encrypted shared preferences.
+4. **Session validation:** The root navigation host triggers an asynchronous profile request to validate the saved authentication session. The initial UI is not blocked while this request runs.
+5. **Local data:** Cart and wishlist records are persisted locally in Room and can be observed as Flows.
+6. **Remote data:** Catalog, account, checkout, and order operations communicate with the REST API through repositories.
+7. **Sign-out / invalidation:** Session credentials and the locally cached user profile are cleared when the session is ended or invalidated.
+
+Local cart and wishlist persistence is separate from the authenticated server-side order history.
+
+## Checkout & Order Handling
+
+The backend is authoritative for product prices, discounts, delivery fees, quote validity, stock availability, and order creation.
+
+- The app requests a checkout quote from the backend.
+- The backend recalculates the order and validates current stock and prices.
+- Quotes expire after 15 minutes.
+- The app submits the confirmed quote to create the order.
+- Order creation uses an `Idempotency-Key` to protect against duplicate submissions during retries.
+- The backend persists order state and handles stock reservation/reconciliation.
+
+Delivery options currently include Standard (50 EGP) and Express (100 EGP).
+
+**Payment is simulated only.** The project does not integrate a real payment gateway or process real card payments. The available payment flows are demonstrations.
+
+## Backend
+
+The backend is a supporting service for the Android client. It provides catalog, authentication, checkout, and order endpoints. Its setup, endpoint contract, and development scripts are documented in [backend/README.md](backend/README.md). The API behavior is also described in [docs/backend-api-spec.md](docs/backend-api-spec.md).
+
+For local backend configuration, copy `backend/.env.example` to `backend/.env` and adjust the values as needed. Do not commit secrets or production credentials.
 
 ## Testing & Build
 
-- Android unit tests
-- Backend API tests
-- Debug builds verified locally
-- GitHub Actions CI for unit tests and debug builds
-- Signed APK release workflow
+### Android
+
+Requirements:
+- Android Studio with Android SDK
+- JDK 17
+- Android 8.0 (API 26) or later for the configured minimum SDK
+
+Run Android unit tests:
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+Build a debug APK:
+
+```bash
+./gradlew assembleDebug
+```
+
+On Windows PowerShell, use `.gradlew.bat` instead of `./gradlew`.
+
+### Backend
+
+With Node.js 18+:
+
+```bash
+cd backend
+npm install
+cp .env.example .env
+npm test
+npm run dev
+```
+
+On Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
+
+### Continuous Integration & Releases
+
+The current GitHub Actions workflow runs Android debug unit tests and assembles a debug APK on pushes to `main` and pull requests targeting `main`. Version tags matching `v*.*.*` additionally trigger the signed release APK build and GitHub Release upload after the Android build job succeeds.
+
+Backend tests are available through `npm test`; they are not currently run by this GitHub Actions workflow.
+
+- [Latest GitHub Release](https://github.com/MohamedMosad0/Avenra/releases/tag/v1.0.2)
+- [GitHub Actions](https://github.com/MohamedMosad0/Avenra/actions)
 
 ## Screenshots
 
@@ -58,7 +161,12 @@ Signed-in users can view their previous orders. The backend requires authenticat
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/login.jpg" width="220" alt="Sign-in screen">
+  <img src="docs/screenshots/signup.jpg" width="220" alt="Sign-up screen">
   <img src="docs/screenshots/wishlist.jpg" width="220" alt="Wishlist screen">
+</p>
+
+<p align="center">
   <img src="docs/screenshots/cart.jpg" width="220" alt="Cart screen">
   <img src="docs/screenshots/checkout.jpg" width="220" alt="Checkout screen">
 </p>
@@ -67,33 +175,11 @@ Signed-in users can view their previous orders. The backend requires authenticat
 
 ```text
 app/        Android application
-backend/    Supporting TypeScript/Express REST API
-docs/       Screenshots and project references
+backend/    Supporting TypeScript / Express REST API
+docs/       API/design references and screenshots
+.github/    GitHub Actions workflows
 ```
-
-## Getting Started
-
-### Android
-
-Open the project in Android Studio with JDK 17 and an Android SDK, then run:
-
-```powershell
-.\gradlew.bat assembleDebug
-```
-
-### Backend
-
-With Node.js 18+:
-
-```powershell
-cd backend
-npm install
-Copy-Item .env.example .env
-npm run dev
-```
-
-Do not commit API keys or other secrets.
 
 ## License
 
-This project is licensed under the MIT License.
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
