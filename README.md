@@ -2,6 +2,14 @@
 
 Avenra is an Android e-commerce application built with Kotlin and Jetpack Compose, backed by a supporting Node.js REST API. It demonstrates a feature-oriented MVVM approach, local persistence, authenticated user sessions, server-validated checkout, and order history.
 
+## 📥 Download APK
+
+Download and install the latest available Android release:
+
+[**Download Avenra v1.0.2 (APK)**](https://github.com/MohamedMosad0/Avenra/releases/download/v1.0.2/app-release.apk)
+
+For release notes and previous versions, visit the [GitHub Releases](https://github.com/MohamedMosad0/Avenra/releases) page.
+
 ## Features
 
 - **Authentication:** Sign-up, sign-in, sign-out, profile retrieval, and persisted user sessions.
