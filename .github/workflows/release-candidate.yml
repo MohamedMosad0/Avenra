@@ -1,0 +1,98 @@
+name: Avenra signed release candidate
+
+on:
+  push:
+    branches:
+      - codex/hilt-migration-876e216
+    paths:
+      - app/build.gradle.kts
+      - .github/workflows/release-candidate.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avenra-release-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-release-candidate:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out candidate source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build signed release APK
+        id: build
+        shell: bash
+        env:
+          AVENRA_RELEASE_KEYSTORE_B64: ${{ secrets.AVENRA_RELEASE_KEYSTORE_B64 }}
+          AVENRA_RELEASE_STORE_PASSWORD: ${{ secrets.AVENRA_RELEASE_STORE_PASSWORD }}
+          AVENRA_RELEASE_KEY_ALIAS: ${{ secrets.AVENRA_RELEASE_KEY_ALIAS }}
+          AVENRA_RELEASE_KEY_PASSWORD: ${{ secrets.AVENRA_RELEASE_KEY_PASSWORD }}
+          AVENRA_RELEASE_BASE_URL: https://avenra-api.bonto.run/
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ -z "$AVENRA_RELEASE_KEYSTORE_B64" || -z "$AVENRA_RELEASE_STORE_PASSWORD" || -z "$AVENRA_RELEASE_KEY_ALIAS" || -z "$AVENRA_RELEASE_KEY_PASSWORD" ]]; then
+            echo "Required signing secret is unavailable."
+            exit 2
+          fi
+          umask 077
+          key_store_path="$(mktemp "$RUNNER_TEMP/avenra-release.XXXXXX")"
+          cleanup() {
+            rm -f "$key_store_path"
+            unset AVENRA_RELEASE_KEYSTORE_B64 AVENRA_RELEASE_STORE_PASSWORD AVENRA_RELEASE_KEY_ALIAS AVENRA_RELEASE_KEY_PASSWORD
+          }
+          trap cleanup EXIT
+          printf '%s' "$AVENRA_RELEASE_KEYSTORE_B64" | base64 --decode > "$key_store_path"
+          test -s "$key_store_path"
+          AVENRA_RELEASE_STORE_FILE="$key_store_path" ./gradlew assembleRelease --no-daemon
+          apk_path="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$apk_path"
+          printf 'apk_path=%s\n' "$apk_path" >> "$GITHUB_OUTPUT"
+
+      - name: Verify APK package, version, signature, and certificate
+        shell: bash
+        env:
+          APK_PATH: ${{ steps.build.outputs.apk_path }}
+          EXPECTED_SHA256: A14A576A74D4986878437193D6DB633AE2860EE411F6FFDE415D7A28947B4B5D
+        run: |
+          set -euo pipefail
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)"
+          test -x "$build_tools/aapt"
+          test -x "$build_tools/apksigner"
+          metadata="$("$build_tools/aapt" dump badging "$APK_PATH")"
+          package_name="$(printf '%s\n' "$metadata" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
+          version_code="$(printf '%s\n' "$metadata" | sed -n "s/^package:.*versionCode='\([^']*\)'.*/\1/p" | head -n 1)"
+          version_name="$(printf '%s\n' "$metadata" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
+          test "$package_name" = 'com.avenra.app'
+          test "$version_code" = '2'
+          test "$version_name" = '0.1.0'
+          "$build_tools/apksigner" verify --verbose "$APK_PATH"
+          certificate_output="$("$build_tools/apksigner" verify --print-certs "$APK_PATH")"
+          actual_sha256="$(printf '%s\n' "$certificate_output" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          expected_sha256="$(printf '%s' "$EXPECTED_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          test -n "$actual_sha256"
+          test "$actual_sha256" = "$expected_sha256"
+          printf 'Application ID: %s\nVersion code: %s\nVersion name: %s\n' "$package_name" "$version_code" "$version_name"
+          printf 'Signing certificate SHA-256: %s\n' "$EXPECTED_SHA256"
+          echo 'SIGNATURE=VALID'
+          echo 'CERTIFICATE_MATCH=MATCH'
+
+      - name: Upload APK as a short-lived Actions artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: avenra-release-candidate-${{ github.sha }}
+          path: ${{ steps.build.outputs.apk_path }}
+          if-no-files-found: error
+          retention-days: 1
