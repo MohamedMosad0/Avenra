@@ -80,11 +80,40 @@ jobs:
           test "$version_code" = '2'
           test "$version_name" = '0.1.0'
           "$build_tools/apksigner" verify --verbose "$APK_PATH"
-          certificate_output="$("$build_tools/apksigner" verify --print-certs "$APK_PATH")"
-          actual_sha256="$(printf '%s\n' "$certificate_output" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
-          expected_sha256="$(printf '%s' "$EXPECTED_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
-          test -n "$actual_sha256"
-          test "$actual_sha256" = "$expected_sha256"
+          if certificate_output="$("$build_tools/apksigner" verify --print-certs "$APK_PATH" 2>&1)"; then
+            :
+          else
+            apksigner_status=$?
+            printf 'apksigner --print-certs failed (exit %s):\n%s\n' "$apksigner_status" "$certificate_output"
+            exit "$apksigner_status"
+          fi
+          digest_lines="$(printf '%s\n' "$certificate_output" | awk 'tolower($0) ~ /certificate[[:space:]]+sha-256[[:space:]]+digest:/ { print }')"
+          printf 'apksigner SHA-256 output: %s\n' "${digest_lines:-<missing>}"
+          actual_sha256="$(printf '%s\n' "$certificate_output" | awk '
+            {
+              line = tolower($0)
+              if (line ~ /certificate[[:space:]]+sha-256[[:space:]]+digest:/) {
+                sub(/^.*certificate[[:space:]]+sha-256[[:space:]]+digest:[[:space:]]*/, "", line)
+                gsub(/[^[:xdigit:]]/, "", line)
+                print toupper(line)
+                exit
+              }
+            }')"
+          expected_sha256="$(printf '%s' "$EXPECTED_SHA256" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
+          if [[ ! "$actual_sha256" =~ ^[[:xdigit:]]{64}$ ]]; then
+            printf 'Could not parse a 64-digit SHA-256 fingerprint. Extracted value: %s\n' "${actual_sha256:-<empty>}"
+            printf 'Expected SHA-256: %s\n' "$EXPECTED_SHA256"
+            exit 1
+          fi
+          formatted_actual="$(printf '%s' "$actual_sha256" | sed 's/../&:/g; s/:$//')"
+          printf 'Extracted certificate SHA-256: %s\n' "$formatted_actual"
+          printf 'Expected certificate SHA-256: %s\n' "$EXPECTED_SHA256"
+          if [[ "$actual_sha256" == "$expected_sha256" ]]; then
+            echo 'CERTIFICATE_MATCH=MATCH'
+          else
+            echo 'CERTIFICATE_MATCH=MISMATCH'
+            exit 1
+          fi
           printf 'Application ID: %s\nVersion code: %s\nVersion name: %s\n' "$package_name" "$version_code" "$version_name"
           printf 'Signing certificate SHA-256: %s\n' "$EXPECTED_SHA256"
           echo 'SIGNATURE=VALID'
