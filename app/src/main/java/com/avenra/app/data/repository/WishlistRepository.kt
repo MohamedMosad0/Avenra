@@ -1,15 +1,14 @@
 package com.avenra.app.data.repository
 
-import android.content.Context
 import com.avenra.app.data.local.dao.WishlistDao
-import com.avenra.app.data.local.db.AppDatabase
 import com.avenra.app.data.local.entity.WishlistEntity
 import com.avenra.app.domain.model.Product
 import com.avenra.app.domain.model.WishlistItem
+import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-class WishlistRepository(
+class WishlistRepository @Inject constructor(
     private val wishlistDao: WishlistDao
 ) {
 
@@ -59,20 +58,6 @@ class WishlistRepository(
 
     suspend fun clearWishlist() {
         wishlistDao.clearWishlist()
-    }
-
-    companion object {
-        @Volatile
-        private var INSTANCE: WishlistRepository? = null
-
-        fun getInstance(context: Context): WishlistRepository {
-            return INSTANCE ?: synchronized(this) {
-                val db = AppDatabase.getInstance(context)
-                val repository = WishlistRepository(db.wishlistDao())
-                INSTANCE = repository
-                repository
-            }
-        }
     }
 }
 

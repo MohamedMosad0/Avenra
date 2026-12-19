@@ -1,29 +1,20 @@
 package com.avenra.app.presentation.checkout
 
-import android.app.Application
 import com.avenra.app.data.local.dao.CartDao
 import com.avenra.app.data.local.entity.CartEntity
 import com.avenra.app.data.local.session.SessionStorage
-import com.avenra.app.data.remote.api.ApiService
-import com.avenra.app.data.remote.dto.AuthResponseDto
-import com.avenra.app.data.remote.dto.CategoriesResponseDto
-import com.avenra.app.data.remote.dto.CheckoutQuoteItemRequestDto
+import com.avenra.app.data.remote.api.StubApiService
 import com.avenra.app.data.remote.dto.CheckoutQuoteRequestDto
 import com.avenra.app.data.remote.dto.CheckoutQuoteResponseDto
 import com.avenra.app.data.remote.dto.CreateOrderRequestDto
-import com.avenra.app.data.remote.dto.HomeResponseDto
 import com.avenra.app.data.remote.dto.OrderResponseDto
-import com.avenra.app.data.remote.dto.ProductDetailResponseDto
-import com.avenra.app.data.remote.dto.ProfileResponseDto
-import com.avenra.app.data.remote.dto.ProductsResponseDto
 import com.avenra.app.data.remote.dto.QuoteItemSnapshotDto
-import com.avenra.app.data.remote.dto.SignInRequestDto
-import com.avenra.app.data.remote.dto.SignUpRequestDto
 import com.avenra.app.data.repository.CartRepository
 import com.avenra.app.data.repository.CheckoutRepository
 import com.avenra.app.domain.model.Product
 import com.avenra.app.domain.model.ShippingAddress
 import com.avenra.app.domain.model.UserProfile
+import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -124,9 +115,7 @@ class CheckoutViewModelTest {
         var orderRequestCount: Int = 0,
         val capturedIdempotencyKeys: MutableList<String> = mutableListOf(),
         var lastQuoteDeliveryMethod: String? = null
-    ) : ApiService {
-        override suspend fun getOrderHistory(token: String): Nothing = error("Unexpected history request")
-
+    ) : StubApiService() {
         override suspend fun createCheckoutQuote(token: String, request: CheckoutQuoteRequestDto): CheckoutQuoteResponseDto {
             lastQuoteDeliveryMethod = request.deliveryMethod
             if (!quoteShouldSucceed) {
@@ -182,14 +171,7 @@ class CheckoutViewModelTest {
             )
         }
 
-        override suspend fun signUp(request: SignUpRequestDto): AuthResponseDto = throw NotImplementedError()
-        override suspend fun signIn(request: SignInRequestDto): AuthResponseDto = throw NotImplementedError()
-        override suspend fun getProfile(token: String): ProfileResponseDto = throw NotImplementedError()
         override suspend fun revokeSession(token: String) = Unit
-        override suspend fun getHome(): HomeResponseDto = throw NotImplementedError()
-        override suspend fun getCategories(): CategoriesResponseDto = throw NotImplementedError()
-        override suspend fun getProducts(categoryId: String?, query: String?): ProductsResponseDto = throw NotImplementedError()
-        override suspend fun getProductById(productId: String): ProductDetailResponseDto = throw NotImplementedError()
     }
 
     private val sampleAddress = ShippingAddress(
@@ -205,8 +187,8 @@ class CheckoutViewModelTest {
         val fakeStorage = FakeSessionStorage()
         val fakeDao = FakeCartDao()
         val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage)
-        val viewModel = CheckoutViewModel(Application(), checkoutRepo, cartRepo, fakeStorage)
+        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
 
         viewModel.requestQuote(ShippingAddress(fullName = "", phone = "", city = "", addressLine = ""))
 
@@ -222,8 +204,8 @@ class CheckoutViewModelTest {
         fakeStorage.saveSession(UserProfile(id = "u1", fullName = "User", email = "u@a.com"), "tok_123")
         val fakeDao = FakeCartDao()
         val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage)
-        val viewModel = CheckoutViewModel(Application(), checkoutRepo, cartRepo, fakeStorage)
+        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
 
         viewModel.requestQuote(sampleAddress)
         advanceUntilIdle()
@@ -243,8 +225,8 @@ class CheckoutViewModelTest {
             CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "", price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
         )
         val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage)
-        val viewModel = CheckoutViewModel(Application(), checkoutRepo, cartRepo, fakeStorage)
+        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
 
         viewModel.requestQuote(sampleAddress, deliveryMethod = "STANDARD")
         advanceUntilIdle()
@@ -273,8 +255,8 @@ class CheckoutViewModelTest {
             CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "", price = 100.0, discountPrice = null, quantity = 10, selectedSize = "42", selectedColor = "Black")
         )
         val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage)
-        val viewModel = CheckoutViewModel(Application(), checkoutRepo, cartRepo, fakeStorage)
+        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
 
         viewModel.requestQuote(sampleAddress)
         advanceUntilIdle()
@@ -300,8 +282,8 @@ class CheckoutViewModelTest {
             CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "", price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
         )
         val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage)
-        val viewModel = CheckoutViewModel(Application(), checkoutRepo, cartRepo, fakeStorage)
+        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
 
         // Generate initial quote
         viewModel.requestQuote(sampleAddress)
@@ -359,8 +341,8 @@ class CheckoutViewModelTest {
             CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "", price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
         )
         val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage)
-        val viewModel = CheckoutViewModel(Application(), checkoutRepo, cartRepo, fakeStorage)
+        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
 
         // 1. Initial Quote
         viewModel.requestQuote(sampleAddress)
@@ -416,8 +398,8 @@ class CheckoutViewModelTest {
             CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "", price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
         )
         val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage)
-        val viewModel = CheckoutViewModel(Application(), checkoutRepo, cartRepo, fakeStorage)
+        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
 
         viewModel.requestQuote(sampleAddress)
         advanceUntilIdle()
@@ -462,8 +444,8 @@ class CheckoutViewModelTest {
             CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "", price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
         )
         val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage)
-        val viewModel = CheckoutViewModel(Application(), checkoutRepo, cartRepo, fakeStorage)
+        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
 
         viewModel.requestQuote(sampleAddress)
         advanceUntilIdle()
@@ -490,8 +472,8 @@ class CheckoutViewModelTest {
             CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "", price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
         )
         val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage)
-        val viewModel = CheckoutViewModel(Application(), checkoutRepo, cartRepo, fakeStorage)
+        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
 
         // 1. STANDARD Delivery Request
         viewModel.requestQuote(sampleAddress, deliveryMethod = "STANDARD")
@@ -524,8 +506,8 @@ class CheckoutViewModelTest {
             CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "", price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
         )
         val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage)
-        val viewModel = CheckoutViewModel(Application(), checkoutRepo, cartRepo, fakeStorage)
+        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
 
         viewModel.requestQuote(sampleAddress)
         advanceUntilIdle()
@@ -560,8 +542,8 @@ class CheckoutViewModelTest {
             CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "", price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
         )
         val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage)
-        val viewModel = CheckoutViewModel(Application(), checkoutRepo, cartRepo, fakeStorage)
+        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
 
         viewModel.requestQuote(sampleAddress)
         advanceUntilIdle()

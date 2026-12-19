@@ -1,16 +1,14 @@
 package com.avenra.app.presentation.checkout
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.avenra.app.data.local.session.SessionStorage
-import com.avenra.app.data.local.session.UserSessionStorage
 import com.avenra.app.data.repository.CartRepository
 import com.avenra.app.data.repository.CheckoutRepository
 import com.avenra.app.domain.model.CheckoutQuote
 import com.avenra.app.domain.model.ShippingAddress
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,12 +16,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-class CheckoutViewModel(
-    application: Application,
-    private val checkoutRepository: CheckoutRepository = CheckoutRepository.getInstance(application),
-    private val cartRepository: CartRepository = CartRepository.getInstance(application),
-    private val sessionStorage: SessionStorage = UserSessionStorage.getInstance(application)
-) : AndroidViewModel(application) {
+@HiltViewModel
+class CheckoutViewModel @Inject constructor(
+    private val checkoutRepository: CheckoutRepository,
+    private val cartRepository: CartRepository,
+    private val sessionStorage: SessionStorage
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow<CheckoutUiState>(
         CheckoutUiState.AddressForm(shippingAddress = buildInitialAddress())
@@ -140,15 +138,5 @@ class CheckoutViewModel(
             ?: (uiState.value as? CheckoutUiState.Error)?.shippingAddress
             ?: buildInitialAddress()
         _uiState.value = CheckoutUiState.AddressForm(shippingAddress = currentAddress)
-    }
-
-    companion object {
-        fun provideFactory(application: Application): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return CheckoutViewModel(application) as T
-                }
-            }
     }
 }

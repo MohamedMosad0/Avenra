@@ -22,12 +22,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -35,8 +32,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.avenra.app.data.repository.AuthRepository
-import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.presentation.auth.signin.SignInScreen
 import com.avenra.app.presentation.auth.signup.SignUpScreen
 import com.avenra.app.presentation.account.AccountScreen
@@ -65,13 +60,6 @@ fun RootNavHost() {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: HomeRoute
-
-    val context = LocalContext.current
-    // Validate saved auth token on app startup (non-blocking)
-    val authRepository = remember { AuthRepository.getInstance(context) }
-    LaunchedEffect(Unit) {
-        authRepository.fetchCurrentProfile().collect { /* result handled internally by AuthRepository */ }
-    }
 
     val isBottomBarVisible = currentRoute in listOf(HomeRoute, CategoriesRoute, WishlistRoute, AccountRoute)
 
@@ -269,12 +257,8 @@ fun RootNavHost() {
                         defaultValue = null
                     }
                 )
-            ) { backStackEntry ->
-                val categoryId = backStackEntry.arguments?.getString("categoryId")
-                val query = backStackEntry.arguments?.getString("q")
+            ) {
                 ProductListScreen(
-                    categoryId = categoryId,
-                    initialQuery = query,
                     onBackClick = if (navController.previousBackStackEntry != null) {
                         { navController.navigateUp() }
                     } else null,
@@ -291,10 +275,8 @@ fun RootNavHost() {
                         type = NavType.StringType
                     }
                 )
-            ) { backStackEntry ->
-                val productId = backStackEntry.arguments?.getString("productId") ?: ""
+            ) {
                 ProductDetailsScreen(
-                    productId = productId,
                     onBackClick = { navController.navigateUp() },
                     onCartClick = { navController.navigate(CartRoute) }
                 )

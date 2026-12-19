@@ -53,12 +53,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.avenra.app.domain.model.Product
 import com.avenra.app.ui.components.ErrorState
@@ -74,13 +73,10 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun ProductDetailsScreen(
-    productId: String,
     onBackClick: (() -> Unit)? = null,
     onCartClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    viewModel: ProductDetailsViewModel = viewModel(
-        factory = ProductDetailsViewModel.Factory(LocalContext.current, productId)
-    )
+    viewModel: ProductDetailsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val cartCount by viewModel.cartCount.collectAsState(initial = 0)

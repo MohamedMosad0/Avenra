@@ -39,11 +39,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.avenra.app.R
 import com.avenra.app.domain.model.HomeData
 import com.avenra.app.domain.model.Product
@@ -70,7 +69,7 @@ fun HomeScreen(
     onProductClick: (String) -> Unit = {},
     onSearchSubmit: (String) -> Unit = {},
     onCartClick: (() -> Unit)? = null,
-    viewModel: HomeViewModel = viewModel(factory = HomeViewModel.Factory(LocalContext.current))
+    viewModel: HomeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val cartBadgeCount by viewModel.cartCount.collectAsState(initial = 0)

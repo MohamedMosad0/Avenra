@@ -1,17 +1,9 @@
 package com.avenra.app.presentation.auth
 
 import com.avenra.app.data.local.session.SessionStorage
-import com.avenra.app.data.remote.api.ApiService
+import com.avenra.app.data.remote.api.StubApiService
 import com.avenra.app.data.remote.dto.AuthResponseDto
-import com.avenra.app.data.remote.dto.CategoriesResponseDto
-import com.avenra.app.data.remote.dto.CheckoutQuoteRequestDto
-import com.avenra.app.data.remote.dto.CheckoutQuoteResponseDto
-import com.avenra.app.data.remote.dto.CreateOrderRequestDto
-import com.avenra.app.data.remote.dto.HomeResponseDto
-import com.avenra.app.data.remote.dto.OrderResponseDto
-import com.avenra.app.data.remote.dto.ProductDetailResponseDto
 import com.avenra.app.data.remote.dto.ProfileResponseDto
-import com.avenra.app.data.remote.dto.ProductsResponseDto
 import com.avenra.app.data.remote.dto.SignInRequestDto
 import com.avenra.app.data.remote.dto.SignUpRequestDto
 import com.avenra.app.data.remote.dto.UserDto
@@ -21,6 +13,7 @@ import com.avenra.app.presentation.account.AccountUiState
 import com.avenra.app.presentation.account.AccountViewModel
 import com.avenra.app.presentation.auth.signin.SignInViewModel
 import com.avenra.app.presentation.auth.signup.SignUpViewModel
+import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,9 +63,7 @@ class AuthViewModelsTest {
         var profileException: Exception? = null,
         var revokeException: Exception? = null,
         var revokedTokens: MutableList<String> = mutableListOf()
-    ) : ApiService {
-        override suspend fun getOrderHistory(token: String): Nothing = error("Unexpected history request")
-
+    ) : StubApiService() {
         override suspend fun signUp(request: SignUpRequestDto): AuthResponseDto {
             if (!shouldSucceed) {
                 val errorBody = "{\"status\":\"error\",\"code\":\"$errorCode\",\"message\":\"$errorMessage\"}"
@@ -138,13 +129,6 @@ class AuthViewModelsTest {
             }
             revokedTokens.add(token)
         }
-
-        override suspend fun getHome(): HomeResponseDto = throw NotImplementedError()
-        override suspend fun getCategories(): CategoriesResponseDto = throw NotImplementedError()
-        override suspend fun getProducts(categoryId: String?, query: String?): ProductsResponseDto = throw NotImplementedError()
-        override suspend fun getProductById(productId: String): ProductDetailResponseDto = throw NotImplementedError()
-        override suspend fun createCheckoutQuote(token: String, request: CheckoutQuoteRequestDto): CheckoutQuoteResponseDto = throw NotImplementedError()
-        override suspend fun createOrder(token: String, idempotencyKey: String, request: CreateOrderRequestDto): OrderResponseDto = throw NotImplementedError()
     }
 
     private class FakeSessionStorage : SessionStorage {
@@ -176,7 +160,7 @@ class AuthViewModelsTest {
     fun signInViewModel_validationErrors_triggersCorrectly() {
         val fakeApi = FakeApiService()
         val fakeStorage = FakeSessionStorage()
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         val viewModel = SignInViewModel(authRepo)
 
         // Initial empty submit
@@ -201,7 +185,7 @@ class AuthViewModelsTest {
     fun signInViewModel_successfulSignIn_updatesStateAndPersistsSession() = runTest(testDispatcher) {
         val fakeApi = FakeApiService(shouldSucceed = true)
         val fakeStorage = FakeSessionStorage()
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         val viewModel = SignInViewModel(authRepo)
 
         viewModel.onEmailChange("user@avenra.com")
@@ -228,7 +212,7 @@ class AuthViewModelsTest {
             errorMessage = "Invalid email or password."
         )
         val fakeStorage = FakeSessionStorage()
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         val viewModel = SignInViewModel(authRepo)
 
         viewModel.onEmailChange("user@avenra.com")
@@ -247,7 +231,7 @@ class AuthViewModelsTest {
     fun signUpViewModel_validationErrors_triggersCorrectly() {
         val fakeApi = FakeApiService()
         val fakeStorage = FakeSessionStorage()
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         val viewModel = SignUpViewModel(authRepo)
 
         // Initial submit
@@ -268,7 +252,7 @@ class AuthViewModelsTest {
     fun signUpViewModel_successfulSignUp_updatesStateAndPersistsSession() = runTest(testDispatcher) {
         val fakeApi = FakeApiService(shouldSucceed = true)
         val fakeStorage = FakeSessionStorage()
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         val viewModel = SignUpViewModel(authRepo)
 
         viewModel.onFullNameChange("Mohamed Nabil")
@@ -298,7 +282,7 @@ class AuthViewModelsTest {
             errorMessage = "An account with this email already exists."
         )
         val fakeStorage = FakeSessionStorage()
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         val viewModel = SignUpViewModel(authRepo)
 
         viewModel.onFullNameChange("Duplicate User")
@@ -318,7 +302,7 @@ class AuthViewModelsTest {
         val fakeStorage = FakeSessionStorage()
         val viewModel = AccountViewModel(
             sessionStorage = fakeStorage,
-            authRepository = AuthRepository(apiService = FakeApiService(), sessionStorage = fakeStorage)
+            authRepository = AuthRepository(apiService = FakeApiService(), sessionStorage = fakeStorage, gson = Gson())
         )
 
         // Initially no session -> Unauthenticated
@@ -368,7 +352,7 @@ class AuthViewModelsTest {
             "tok_valid_token"
         )
 
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         var emittedResult: NetworkResult<UserProfile>? = null
         authRepo.fetchCurrentProfile().collect { result ->
             emittedResult = result
@@ -402,7 +386,7 @@ class AuthViewModelsTest {
             "tok_expired_token"
         )
 
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         var emittedResult: NetworkResult<UserProfile>? = null
         authRepo.fetchCurrentProfile().collect { result ->
             emittedResult = result
@@ -425,7 +409,7 @@ class AuthViewModelsTest {
         val fakeApi = FakeApiService(shouldSucceed = true)
         val fakeStorage = FakeSessionStorage() // no saved token
 
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         var emittedResult: NetworkResult<UserProfile>? = null
         authRepo.fetchCurrentProfile().collect { result ->
             emittedResult = result
@@ -451,7 +435,7 @@ class AuthViewModelsTest {
         )
         fakeStorage.saveSession(cachedUser, "tok_offline_token")
 
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         var emittedResult: NetworkResult<UserProfile>? = null
         authRepo.fetchCurrentProfile().collect { result ->
             emittedResult = result
@@ -473,7 +457,7 @@ class AuthViewModelsTest {
             "tok_to_revoke"
         )
 
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         authRepo.signOut()
 
         assertEquals(1, fakeApi.revokedTokens.size)
@@ -493,7 +477,7 @@ class AuthViewModelsTest {
             "tok_to_revoke"
         )
 
-        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage)
+        val authRepo = AuthRepository(apiService = fakeApi, sessionStorage = fakeStorage, gson = Gson())
         authRepo.signOut()
 
         // Local session must still be cleared

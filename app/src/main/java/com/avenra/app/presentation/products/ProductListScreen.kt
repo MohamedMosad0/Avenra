@@ -28,9 +28,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.avenra.app.domain.model.Product
 import com.avenra.app.presentation.home.components.ProductCard
 import com.avenra.app.ui.components.EmptyState
@@ -49,25 +48,17 @@ import androidx.compose.material3.IconButton
 @Composable
 fun ProductListScreen(
     title: String = "Catalog",
-    categoryId: String? = null,
-    initialQuery: String? = null,
     onBackClick: (() -> Unit)? = null,
     onProductClick: (String) -> Unit = {},
     onCartClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    viewModel: ProductListViewModel = viewModel(
-        factory = ProductListViewModel.Factory(
-            context = LocalContext.current,
-            categoryId = categoryId,
-            initialQuery = initialQuery
-        )
-    )
+    viewModel: ProductListViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val effectiveCartBadgeCount by viewModel.cartCount.collectAsState(initial = 0)
     val wishlistProductIds by viewModel.wishlistProductIds.collectAsState(initial = emptySet())
 
-    var searchInput by remember { mutableStateOf(initialQuery ?: "") }
+    var searchInput by remember { mutableStateOf(viewModel.initialQuery ?: "") }
 
     val displayTitle = when {
         !searchInput.isBlank() -> "Search Results"

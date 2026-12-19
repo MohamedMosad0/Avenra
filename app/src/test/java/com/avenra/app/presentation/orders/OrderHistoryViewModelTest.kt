@@ -2,8 +2,7 @@ package com.avenra.app.presentation.orders
 
 import androidx.lifecycle.viewModelScope
 import com.avenra.app.data.local.session.SessionStorage
-import com.avenra.app.data.remote.api.ApiService
-import com.avenra.app.data.remote.api.NetworkModule
+import com.avenra.app.data.remote.api.StubApiService
 import com.avenra.app.data.remote.dto.OrderHistoryDto
 import com.avenra.app.data.remote.dto.OrderHistoryResponseDto
 import com.avenra.app.data.repository.OrderHistoryRepository
@@ -45,7 +44,7 @@ class OrderHistoryViewModelTest {
     }
 
     private fun start(fetch: suspend () -> List<OrderHistoryDto>) {
-        val api = object : ApiService by NetworkModule.apiService {
+        val api = object : StubApiService() {
             override suspend fun getOrderHistory(token: String): OrderHistoryResponseDto {
                 assertEquals("Bearer test-session", token)
                 calls++

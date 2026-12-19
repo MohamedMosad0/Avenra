@@ -1,8 +1,6 @@
 package com.avenra.app.presentation.home
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.avenra.app.data.repository.CartRepository
 import com.avenra.app.data.repository.HomeRepository
@@ -10,13 +8,16 @@ import com.avenra.app.data.repository.WishlistRepository
 import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.domain.model.Product
 import com.avenra.app.presentation.util.toDisplayMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-class HomeViewModel(
+@HiltViewModel
+class HomeViewModel @Inject constructor(
     private val repository: HomeRepository,
     private val cartRepository: CartRepository,
     private val wishlistRepository: WishlistRepository
@@ -64,18 +65,5 @@ class HomeViewModel(
 
     fun retry() {
         loadHomeData()
-    }
-
-    class Factory(context: Context) : ViewModelProvider.Factory {
-        private val appContext = context.applicationContext
-
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return HomeViewModel(
-                repository = HomeRepository(),
-                cartRepository = CartRepository.getInstance(appContext),
-                wishlistRepository = WishlistRepository.getInstance(appContext)
-            ) as T
-        }
     }
 }

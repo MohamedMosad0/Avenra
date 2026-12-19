@@ -1,7 +1,6 @@
 package com.avenra.app.data.repository
 
 import com.avenra.app.data.remote.api.ApiService
-import com.avenra.app.data.remote.api.NetworkModule
 import com.avenra.app.data.remote.dto.BannerDto
 import com.avenra.app.data.remote.dto.CategoryDto
 import com.avenra.app.data.remote.dto.HomeResponseDto
@@ -13,11 +12,12 @@ import com.avenra.app.domain.model.HomeData
 import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.domain.model.Product
 import com.avenra.app.domain.model.Subcategory
+import javax.inject.Inject
 import retrofit2.HttpException
 import java.io.IOException
 
-class HomeRepository(
-    private val apiService: ApiService = NetworkModule.apiService
+class HomeRepository @Inject constructor(
+    private val apiService: ApiService
 ) {
     suspend fun getHomeData(): NetworkResult<HomeData> {
         return try {

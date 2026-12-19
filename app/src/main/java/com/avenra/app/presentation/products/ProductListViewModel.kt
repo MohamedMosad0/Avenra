@@ -1,8 +1,7 @@
 package com.avenra.app.presentation.products
 
-import android.content.Context
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.avenra.app.data.repository.CartRepository
 import com.avenra.app.data.repository.ProductRepository
@@ -10,6 +9,8 @@ import com.avenra.app.data.repository.WishlistRepository
 import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.domain.model.Product
 import com.avenra.app.presentation.util.toDisplayMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
@@ -22,13 +23,16 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
-class ProductListViewModel(
+@HiltViewModel
+class ProductListViewModel @Inject constructor(
     private val repository: ProductRepository,
     private val cartRepository: CartRepository,
     private val wishlistRepository: WishlistRepository,
-    private val categoryId: String? = null,
-    initialQuery: String? = null
+    savedStateHandle: SavedStateHandle
 ) : ViewModel() {
+
+    private val categoryId: String? = savedStateHandle["categoryId"]
+    val initialQuery: String? = savedStateHandle["q"]
 
     private val _searchQuery = MutableStateFlow(initialQuery)
     val searchQuery: StateFlow<String?> = _searchQuery.asStateFlow()
@@ -95,25 +99,6 @@ class ProductListViewModel(
     fun retry() {
         viewModelScope.launch {
             fetchProducts(_searchQuery.value)
-        }
-    }
-
-    class Factory(
-        context: Context,
-        private val categoryId: String? = null,
-        private val initialQuery: String? = null
-    ) : ViewModelProvider.Factory {
-        private val appContext = context.applicationContext
-
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return ProductListViewModel(
-                repository = ProductRepository(),
-                cartRepository = CartRepository.getInstance(appContext),
-                wishlistRepository = WishlistRepository.getInstance(appContext),
-                categoryId = categoryId,
-                initialQuery = initialQuery
-            ) as T
         }
     }
 }

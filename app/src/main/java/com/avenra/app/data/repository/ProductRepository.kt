@@ -1,15 +1,15 @@
 package com.avenra.app.data.repository
 
 import com.avenra.app.data.remote.api.ApiService
-import com.avenra.app.data.remote.api.NetworkModule
 import com.avenra.app.domain.model.DataError
 import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.domain.model.Product
+import javax.inject.Inject
 import retrofit2.HttpException
 import java.io.IOException
 
-class ProductRepository(
-    private val apiService: ApiService = NetworkModule.apiService
+class ProductRepository @Inject constructor(
+    private val apiService: ApiService
 ) {
     suspend fun getProducts(
         categoryId: String? = null,

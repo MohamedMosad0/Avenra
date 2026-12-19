@@ -1,6 +1,5 @@
 package com.avenra.app.presentation.checkout
 
-import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -44,13 +43,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.avenra.app.domain.model.CheckoutQuote
 import com.avenra.app.domain.model.OrderResult
 import com.avenra.app.domain.model.ShippingAddress
@@ -72,11 +70,7 @@ fun CheckoutScreen(
     onOrderSuccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val application = context.applicationContext as Application
-    val viewModel: CheckoutViewModel = viewModel(
-        factory = CheckoutViewModel.provideFactory(application)
-    )
+    val viewModel: CheckoutViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsState()
 
     Scaffold(

@@ -48,9 +48,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.avenra.app.R
 import com.avenra.app.domain.model.Category
@@ -69,7 +68,7 @@ fun CategoriesScreen(
     modifier: Modifier = Modifier,
     onSubcategoryClick: (Subcategory) -> Unit = {},
     onCartClick: () -> Unit = {},
-    viewModel: CategoriesViewModel = viewModel(factory = CategoriesViewModel.Factory(LocalContext.current))
+    viewModel: CategoriesViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val cartBadgeCount by viewModel.cartCount.collectAsState(initial = 0)

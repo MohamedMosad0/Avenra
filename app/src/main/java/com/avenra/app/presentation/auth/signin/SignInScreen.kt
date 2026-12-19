@@ -36,7 +36,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -47,7 +46,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.avenra.app.R
 import com.avenra.app.ui.components.PrimaryButton
 import com.avenra.app.ui.theme.DarkNavy
@@ -65,9 +64,7 @@ fun SignInScreen(
     onNavigateToSignUp: () -> Unit,
     onSignInSuccess: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: SignInViewModel = viewModel(
-        factory = SignInViewModel.provideFactory(LocalContext.current)
-    )
+    viewModel: SignInViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val focusManager = LocalFocusManager.current

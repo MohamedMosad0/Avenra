@@ -40,12 +40,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.avenra.app.domain.model.CartItem
 import com.avenra.app.ui.components.EmptyState
@@ -64,9 +63,7 @@ fun CartScreen(
     onBackClick: (() -> Unit)? = null,
     onCheckoutClick: () -> Unit = {},
     modifier: Modifier = Modifier,
-    viewModel: CartViewModel = viewModel(
-        factory = CartViewModel.Factory(LocalContext.current.applicationContext as android.app.Application)
-    )
+    viewModel: CartViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
 

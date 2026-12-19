@@ -1,14 +1,11 @@
 package com.avenra.app.data.repository
 
-import android.content.Context
 import com.avenra.app.data.remote.api.ApiService
-import com.avenra.app.data.remote.api.NetworkModule
 import com.avenra.app.data.remote.dto.CheckoutQuoteItemRequestDto
 import com.avenra.app.data.remote.dto.CheckoutQuoteRequestDto
 import com.avenra.app.data.remote.dto.CreateOrderRequestDto
 import com.avenra.app.data.remote.dto.ShippingAddressDto
 import com.avenra.app.data.local.session.SessionStorage
-import com.avenra.app.data.local.session.UserSessionStorage
 import com.avenra.app.domain.model.CartItem
 import com.avenra.app.domain.model.CheckoutQuote
 import com.avenra.app.domain.model.OrderResult
@@ -16,15 +13,15 @@ import com.avenra.app.domain.model.QuoteItemSnapshot
 import com.avenra.app.domain.model.ShippingAddress
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import javax.inject.Inject
 import retrofit2.HttpException
 import java.util.UUID
 
-class CheckoutRepository(
-    private val apiService: ApiService = NetworkModule.apiService,
-    private val sessionStorage: SessionStorage
+class CheckoutRepository @Inject constructor(
+    private val apiService: ApiService,
+    private val sessionStorage: SessionStorage,
+    private val gson: Gson
 ) {
-    private val gson = Gson()
-
     suspend fun requestQuote(
         cartItems: List<CartItem>,
         address: ShippingAddress,
@@ -142,19 +139,6 @@ class CheckoutRepository(
             }
         } catch (_: Exception) {
             "HTTP ${e.code()}: ${e.message()}"
-        }
-    }
-
-    companion object {
-        @Volatile
-        private var INSTANCE: CheckoutRepository? = null
-
-        fun getInstance(context: Context): CheckoutRepository {
-            return INSTANCE ?: synchronized(this) {
-                val repository = CheckoutRepository(sessionStorage = UserSessionStorage.getInstance(context))
-                INSTANCE = repository
-                repository
-            }
         }
     }
 }
