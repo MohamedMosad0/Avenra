@@ -28,6 +28,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.avenra.app.domain.model.Product
@@ -86,16 +90,25 @@ fun ProductListScreen(
             Spacer(modifier = Modifier.height(Spacing.small))
 
             // Persistent Search Bar
+            val layoutDirection = LocalLayoutDirection.current
+            val searchTextAlign = if (layoutDirection == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
             OutlinedTextField(
                 value = searchInput,
                 onValueChange = {
                     searchInput = it
                     viewModel.onSearchQueryChanged(it)
                 },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    textAlign = searchTextAlign,
+                    textDirection = TextDirection.ContentOrLtr
+                ),
                 placeholder = {
                     Text(
                         text = "what do you search for?",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            textAlign = searchTextAlign,
+                            textDirection = TextDirection.ContentOrLtr
+                        ),
                         color = TextSecondary
                     )
                 },

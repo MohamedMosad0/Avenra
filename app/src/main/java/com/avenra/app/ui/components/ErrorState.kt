@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.avenra.app.R
@@ -51,7 +52,9 @@ fun ErrorState(
 
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.headlineMedium.copy(
+                textDirection = TextDirection.ContentOrLtr
+            ),
             color = DarkNavy,
             textAlign = TextAlign.Center,
         )
@@ -60,7 +63,9 @@ fun ErrorState(
 
         Text(
             text = message,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                textDirection = TextDirection.ContentOrLtr
+            ),
             color = TextSecondary,
             textAlign = TextAlign.Center,
         )

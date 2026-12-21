@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.avenra.app.ui.theme.Spacing
@@ -39,7 +40,9 @@ fun LoadingState(
             Spacer(modifier = Modifier.height(Spacing.medium))
             Text(
                 text = message,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    textDirection = TextDirection.ContentOrLtr
+                ),
                 color = TextSecondary,
             )
         }

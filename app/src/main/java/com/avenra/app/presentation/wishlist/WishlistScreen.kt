@@ -1,8 +1,12 @@
 package com.avenra.app.presentation.wishlist
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -35,7 +40,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,9 +75,18 @@ import com.avenra.app.ui.theme.SurfaceVariant
 import com.avenra.app.ui.theme.TextSecondary
 import com.avenra.app.ui.theme.WhiteColor
 
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.avenra.app.ui.theme.Outline
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,25 +116,26 @@ fun WishlistScreen(
                             modifier = Modifier.requiredSize(28.dp)
                         )
 
-                        OutlinedTextField(
+                        val searchInteractionSource = remember { MutableInteractionSource() }
+                        val isSearchFocused by searchInteractionSource.collectIsFocusedAsState()
+                        val searchBorderColor = if (isSearchFocused) Primary else Outline
+                        val searchBorderWidth = if (isSearchFocused) 2.dp else 1.dp
+                        val layoutDirection = LocalLayoutDirection.current
+                        val searchTextAlign = if (layoutDirection == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
+                        val searchTextStyle = MaterialTheme.typography.bodySmall.copy(
+                            color = DarkNavy,
+                            fontSize = 13.sp,
+                            textAlign = searchTextAlign,
+                            textDirection = TextDirection.ContentOrLtr
+                        )
+
+                        BasicTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = {
-                                Text(
-                                    text = "what do you search for?",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
-                                    fontSize = 12.sp
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Search,
-                                    contentDescription = "Search",
-                                    tint = Primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
+                            singleLine = true,
+                            textStyle = searchTextStyle,
+                            cursorBrush = SolidColor(Primary),
+                            interactionSource = searchInteractionSource,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
                                 onSearch = {
@@ -130,11 +144,55 @@ fun WishlistScreen(
                                     }
                                 }
                             ),
-                            singleLine = true,
-                            shape = RoundedCornerShape(24.dp),
+                            decorationBox = { innerTextField ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 42.dp)
+                                        .border(
+                                            border = BorderStroke(searchBorderWidth, searchBorderColor),
+                                            shape = RoundedCornerShape(24.dp)
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Search,
+                                        contentDescription = null,
+                                        tint = Primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Box(
+                                        contentAlignment = Alignment.CenterStart,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                    ) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text(
+                                                text = "what do you search for?",
+                                                style = searchTextStyle.copy(
+                                                    color = TextSecondary,
+                                                    fontSize = 12.sp
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        Box(modifier = Modifier.fillMaxWidth()) {
+                                            innerTextField()
+                                        }
+                                    }
+                                }
+                            },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp)
+                                .heightIn(min = 42.dp)
+                                .semantics {
+                                    contentDescription = "Search"
+                                }
                         )
                     }
                 },
@@ -391,8 +449,11 @@ private fun EmptyWishlistContent(
 
         Text(
             text = "Save items you love by tapping the heart icon on any product card.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary
+            style = MaterialTheme.typography.bodyMedium.copy(
+                textDirection = TextDirection.ContentOrLtr
+            ),
+            color = TextSecondary,
+            textAlign = TextAlign.Center
         )
     }
 }

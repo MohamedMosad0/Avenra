@@ -59,7 +59,11 @@ import com.avenra.app.ui.theme.WhiteColor
 
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -194,13 +198,22 @@ private fun HomeContent(
     ) {
         // Search Input
         item {
+            val layoutDirection = LocalLayoutDirection.current
+            val searchTextAlign = if (layoutDirection == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    textAlign = searchTextAlign,
+                    textDirection = TextDirection.ContentOrLtr
+                ),
                 placeholder = {
                     Text(
                         text = "what do you search for?",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            textAlign = searchTextAlign,
+                            textDirection = TextDirection.ContentOrLtr
+                        ),
                         color = TextSecondary
                     )
                 },
