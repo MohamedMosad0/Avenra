@@ -6,6 +6,7 @@ sealed interface NetworkResult<out T> {
 }
 
 sealed interface DataError {
+    data object Warming : DataError
     data object Network : DataError
     data object NotFound : DataError
     data object Unauthorized : DataError

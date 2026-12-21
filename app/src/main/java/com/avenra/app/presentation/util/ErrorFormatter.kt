@@ -4,6 +4,7 @@ import com.avenra.app.domain.model.DataError
 
 fun DataError.toDisplayMessage(): String {
     return when (this) {
+        DataError.Warming -> "Waking up the server..."
         is DataError.Network -> "Network error. Please check your connection."
         is DataError.NotFound -> "Product not found."
         is DataError.Unauthorized -> "No active session found."

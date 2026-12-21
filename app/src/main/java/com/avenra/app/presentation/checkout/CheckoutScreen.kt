@@ -133,7 +133,7 @@ fun CheckoutScreen(
                     ErrorState(
                         title = "Checkout Error",
                         message = state.message,
-                        onRetry = { viewModel.backToAddress(state.shippingAddress) },
+                        onRetry = viewModel::retry,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

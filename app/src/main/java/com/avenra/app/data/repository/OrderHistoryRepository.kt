@@ -2,6 +2,7 @@ package com.avenra.app.data.repository
 
 import com.avenra.app.data.local.session.SessionStorage
 import com.avenra.app.data.remote.api.ApiService
+import com.avenra.app.data.remote.api.BackendWarmingException
 import com.avenra.app.domain.model.DataError
 import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.domain.model.OrderHistoryItem
@@ -39,6 +40,8 @@ class OrderHistoryRepository @Inject constructor(
         } catch (e: HttpException) {
             val error = if (e.code() == 401) DataError.Unauthorized else DataError.Server(e.code())
             NetworkResult.Error(error, e)
+        } catch (e: BackendWarmingException) {
+            NetworkResult.Error(DataError.Warming, e)
         } catch (e: IOException) {
             NetworkResult.Error(DataError.Network, e)
         } catch (e: Exception) {

@@ -2,6 +2,7 @@ package com.avenra.app.data.repository
 
 import com.avenra.app.data.local.session.SessionStorage
 import com.avenra.app.data.remote.api.ApiService
+import com.avenra.app.data.remote.api.BackendWarmingException
 import com.avenra.app.data.remote.dto.SignInRequestDto
 import com.avenra.app.data.remote.dto.SignUpRequestDto
 import com.avenra.app.domain.model.DataError
@@ -45,6 +46,8 @@ class AuthRepository @Inject constructor(
             emit(NetworkResult.Success(userProfile))
         } catch (e: HttpException) {
             emit(NetworkResult.Error(parseHttpError(e), e))
+        } catch (e: BackendWarmingException) {
+            emit(NetworkResult.Error(DataError.Warming, e))
         } catch (e: IOException) {
             emit(NetworkResult.Error(DataError.Network, e))
         } catch (e: Exception) {
@@ -67,6 +70,8 @@ class AuthRepository @Inject constructor(
             emit(NetworkResult.Success(userProfile))
         } catch (e: HttpException) {
             emit(NetworkResult.Error(parseHttpError(e), e))
+        } catch (e: BackendWarmingException) {
+            emit(NetworkResult.Error(DataError.Warming, e))
         } catch (e: IOException) {
             emit(NetworkResult.Error(DataError.Network, e))
         } catch (e: Exception) {
@@ -91,6 +96,8 @@ class AuthRepository @Inject constructor(
                 sessionStorage.clearSession()
             }
             emit(NetworkResult.Error(parseHttpError(e), e))
+        } catch (e: BackendWarmingException) {
+            emit(NetworkResult.Error(DataError.Warming, e))
         } catch (e: IOException) {
             val cached = sessionStorage.getUserProfile()
             if (cached != null) {

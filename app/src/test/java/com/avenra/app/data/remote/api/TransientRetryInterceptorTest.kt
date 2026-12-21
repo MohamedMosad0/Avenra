@@ -16,6 +16,9 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 import javax.net.ssl.SSLException
 
 class TransientRetryInterceptorTest {
@@ -129,9 +132,7 @@ class TransientRetryInterceptorTest {
             listOf { createResponse(503, "Service Unavailable", testPostRequest) }
         )
 
-        val response = interceptor.intercept(chain)
-
-        assertEquals(503, response.code)
+        interceptor.intercept(chain).use { assertEquals(503, it.code) }
         assertEquals(1, chain.callCount)
         assertTrue(delays.isEmpty())
     }
@@ -256,28 +257,67 @@ class TransientRetryInterceptorTest {
     }
 
     @Test
-    fun `continuous 502 error exhausts bounded retries and returns final response`() {
-        val delays = mutableListOf<Long>()
-        val interceptor = TransientRetryInterceptor(
-            maxRetries = 2,
-            initialDelayMs = 500L,
-            backoffMultiplier = 2.0,
-            sleeper = { delays.add(it) }
-        )
-        val chain = FakeChain(
-            testGetRequest,
-            listOf(
-                { createResponse(502, "Bad Gateway") },
-                { createResponse(502, "Bad Gateway") },
-                { createResponse(502, "Bad Gateway") }
-            )
-        )
+    fun `unmarked gateway failures retain bounded safe retries and final HTTP error`() {
+        for (status in listOf(502, 503, 504)) {
+            for (request in listOf(testGetRequest, testGetRequest.newBuilder().head().build())) {
+                val delays = mutableListOf<Long>()
+                val interceptor = TransientRetryInterceptor(initialDelayMs = 500, sleeper = { delays.add(it) })
+                val chain = FakeChain(request, List(3) { { createResponse(status, request = request, bodyString = "", contentType = "text/plain") } })
+                interceptor.intercept(chain).use { assertEquals(status, it.code) }
+                assertEquals(3, chain.callCount)
+                assertEquals(listOf(500L, 1000L), delays)
+            }
+        }
+    }
 
-        val response = interceptor.intercept(chain)
+    @Test
+    fun `explicit starting JSON is warming but a structured API failure is preserved`() {
+        val interceptor = TransientRetryInterceptor(maxRetries = 0)
+        for (status in listOf(502, 503, 504)) {
+            val chain = FakeChain(testGetRequest, listOf { createResponse(status, bodyString = """{"status":"starting"}""") })
+            try {
+                interceptor.intercept(chain)
+                fail("Expected warming")
+            } catch (_: BackendWarmingException) {
+                assertEquals(1, chain.callCount)
+            }
+            val error = """{"status":"error","code":"SERVICE_UNAVAILABLE","message":"Write failed"}"""
+            val api = FakeChain(testGetRequest, listOf { createResponse(status, bodyString = error) })
+            TransientRetryInterceptor(initialDelayMs = 0).intercept(api).use {
+                assertEquals(status, it.code)
+                assertEquals(error, it.body?.string())
+            }
+            assertEquals(1, api.callCount)
+        }
+    }
 
-        assertEquals(502, response.code)
-        assertEquals(3, chain.callCount) // 1 initial + 2 retries
-        assertEquals(1500L, delays.sum()) // 500 + 1000
+    @Test
+    fun `Bonto HTML on non-200 is classified and response body is closed`() {
+        var bodyClosed = false
+        val body = object : okhttp3.ResponseBody() {
+            private val bufferedSource = object : ForwardingSource(Buffer().writeUtf8("<html>bonto.dev${"x".repeat(9000)}</html>")) {
+                override fun close() {
+                    bodyClosed = true
+                    super.close()
+                }
+            }.buffer()
+            override fun contentType() = "text/html".toMediaType()
+            override fun contentLength() = -1L
+            override fun source() = bufferedSource
+        }
+        val html = Response.Builder().request(testGetRequest).protocol(Protocol.HTTP_1_1)
+            .code(500).message("Starting").header("Content-Type", "text/html")
+            .body(body).build()
+        val chain = FakeChain(testGetRequest, listOf { html })
+        val interceptor = TransientRetryInterceptor(maxRetries = 0, sleeper = {})
+
+        try {
+            interceptor.intercept(chain)
+            fail("Expected holding page classification")
+        } catch (_: BackendWarmingException) {
+            assertTrue(bodyClosed)
+            assertEquals(1, chain.callCount)
+        }
     }
 
     @Test
@@ -349,7 +389,7 @@ class TransientRetryInterceptorTest {
             code = 200,
             message = "OK",
             request = testGetRequest,
-            bodyString = "<!DOCTYPE html><html><body>Waking up application...</body></html>",
+            bodyString = "<!DOCTYPE html><html><body>Waking up application... bonto.dev</body></html>",
             contentType = "text/html; charset=utf-8"
         )
         val jsonSuccessResponse = createResponse(
@@ -401,7 +441,7 @@ class TransientRetryInterceptorTest {
     }
 
     @Test
-    fun `HTML prefix detection works even if Content-Type is missing or unexpected`() {
+    fun `text HTML without Bonto marker is returned without retry`() {
         val delays = mutableListOf<Long>()
         val interceptor = TransientRetryInterceptor(
             maxRetries = 2,
@@ -415,7 +455,7 @@ class TransientRetryInterceptorTest {
             message = "OK",
             request = testGetRequest,
             bodyString = "   \n<html><body>Starting container...</body></html>",
-            contentType = "text/plain"
+            contentType = "text/html"
         )
         val jsonSuccessResponse = createResponse(
             code = 200,
@@ -435,8 +475,8 @@ class TransientRetryInterceptorTest {
         val response = interceptor.intercept(chain)
 
         assertEquals(200, response.code)
-        assertEquals(2, chain.callCount)
-        assertEquals(1000L, delays.sum())
+        assertEquals(1, chain.callCount)
+        assertTrue(delays.isEmpty())
     }
 
     @Test
@@ -476,20 +516,22 @@ class TransientRetryInterceptorTest {
             code = 200,
             message = "OK",
             request = testPostRequest,
-            bodyString = "<html><body>Starting...</body></html>",
+            bodyString = "<html><body>Starting... bonto.dev</body></html>",
             contentType = "text/html"
         )
         val chain = FakeChain(testPostRequest, listOf { htmlResponse })
 
-        val response = interceptor.intercept(chain)
-
-        assertEquals(200, response.code)
-        assertEquals(1, chain.callCount)
+        try {
+            interceptor.intercept(chain)
+            fail("Expected BackendWarmingException for POST holding page")
+        } catch (_: BackendWarmingException) {
+            assertEquals(1, chain.callCount)
+        }
         assertTrue(delays.isEmpty())
     }
 
     @Test
-    fun `continuous 200 HTML holding response exhausts retries and returns final response`() {
+    fun `continuous 200 HTML holding response exhausts retries and throws warming`() {
         val delays = mutableListOf<Long>()
         val interceptor = TransientRetryInterceptor(
             maxRetries = 2,
@@ -501,21 +543,21 @@ class TransientRetryInterceptorTest {
             code = 200,
             message = "OK",
             request = testGetRequest,
-            bodyString = "<html><body>Waking up 1...</body></html>",
+            bodyString = "<html><body>Waking up 1... bonto.dev</body></html>",
             contentType = "text/html"
         )
         val htmlResponse2 = createResponse(
             code = 200,
             message = "OK",
             request = testGetRequest,
-            bodyString = "<html><body>Waking up 2...</body></html>",
+            bodyString = "<html><body>Waking up 2... bonto.dev</body></html>",
             contentType = "text/html"
         )
         val htmlResponse3 = createResponse(
             code = 200,
             message = "OK",
             request = testGetRequest,
-            bodyString = "<html><body>Waking up 3...</body></html>",
+            bodyString = "<html><body>Waking up 3... bonto.dev</body></html>",
             contentType = "text/html"
         )
         val chain = FakeChain(
@@ -527,11 +569,12 @@ class TransientRetryInterceptorTest {
             )
         )
 
-        val response = interceptor.intercept(chain)
-
-        assertEquals(200, response.code)
+        try {
+            interceptor.intercept(chain)
+            fail("Expected BackendWarmingException after retries")
+        } catch (_: BackendWarmingException) {
+        }
         assertEquals(3, chain.callCount) // 1 initial + 2 retries
         assertEquals(3000L, delays.sum()) // 1000ms + 2000ms
-        assertEquals("<html><body>Waking up 3...</body></html>", response.body?.string())
     }
 }

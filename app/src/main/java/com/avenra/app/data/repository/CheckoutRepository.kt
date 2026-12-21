@@ -14,8 +14,16 @@ import com.avenra.app.domain.model.ShippingAddress
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import retrofit2.HttpException
 import java.util.UUID
+
+internal class CheckoutApiException(val code: String, detail: String) :
+    Exception(if (code.isEmpty()) detail else "$code: $detail") {
+    // The backend uses the general validation code when a quote no longer exists.
+    val invalidQuote = code in setOf("QUOTE_EXPIRED", "PRICE_CHANGED", "OUT_OF_STOCK") ||
+        (code == "VALIDATION_ERROR" && detail == "Invalid or unknown Quote ID.")
+}
 
 class CheckoutRepository @Inject constructor(
     private val apiService: ApiService,
@@ -68,8 +76,9 @@ class CheckoutRepository @Inject constructor(
             if (e.code() == 401) {
                 sessionStorage.clearSession()
             }
-            val errorMsg = parseErrorMessage(e)
-            Result.failure(Exception(errorMsg))
+            Result.failure(parseHttpError(e))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -110,8 +119,9 @@ class CheckoutRepository @Inject constructor(
             if (e.code() == 401) {
                 sessionStorage.clearSession()
             }
-            val errorMsg = parseErrorMessage(e)
-            Result.failure(Exception(errorMsg))
+            Result.failure(parseHttpError(e))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -126,19 +136,21 @@ class CheckoutRepository @Inject constructor(
         )
     }
 
-    private fun parseErrorMessage(e: HttpException): String {
+    private fun parseHttpError(e: HttpException): Exception {
         return try {
             val errorBody = e.response()?.errorBody()?.string()
             if (!errorBody.isNullOrEmpty()) {
                 val json = gson.fromJson(errorBody, JsonObject::class.java)
                 val code = json.get("code")?.asString ?: ""
                 val message = json.get("message")?.asString ?: "Checkout failed"
-                if (code.isNotEmpty()) "$code: $message" else message
+                CheckoutApiException(code, message)
             } else {
-                "HTTP ${e.code()}: ${e.message()}"
+                Exception("HTTP ${e.code()}: ${e.message()}")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            "HTTP ${e.code()}: ${e.message()}"
+            Exception("HTTP ${e.code()}: ${e.message()}")
         }
     }
 }

@@ -5,6 +5,7 @@ import com.avenra.app.data.local.dao.CartDao
 import com.avenra.app.data.local.dao.WishlistDao
 import com.avenra.app.data.local.db.AppDatabase
 import com.avenra.app.data.local.session.SessionStorage
+import com.avenra.app.data.remote.api.BackendWarmupMonitor
 import com.avenra.app.data.repository.AuthRepository
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -28,6 +29,7 @@ class HiltDependencyGraphTest {
     @Inject lateinit var wishlistDaos: Provider<WishlistDao>
     @Inject lateinit var retrofits: Provider<Retrofit>
     @Inject lateinit var clients: Provider<OkHttpClient>
+    @Inject lateinit var warmupMonitors: Provider<BackendWarmupMonitor>
     @Inject lateinit var authRepository: AuthRepository
 
     @Test
@@ -44,6 +46,7 @@ class HiltDependencyGraphTest {
 
         val retrofit = retrofits.assertSingleton()
         assertSame(clients.assertSingleton(), retrofit.callFactory())
+        warmupMonitors.assertSingleton()
     }
 
     private fun <T : Any> Provider<T>.assertSingleton(): T {

@@ -121,6 +121,29 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+                is HomeUiState.WakingUp -> {
+                    if (state.timedOut) {
+                        ErrorState(
+                            title = "Server Is Still Starting",
+                            message = "The server took too long to wake up. Please try again.",
+                            onRetry = { viewModel.retry() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        LoadingState(
+                            message = "Waking up the server...",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+                HomeUiState.StillStarting -> {
+                    ErrorState(
+                        title = "Server Is Still Starting",
+                        message = "The catalog isn't available yet. Please try again.",
+                        onRetry = { viewModel.retry() },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 is HomeUiState.Error -> {
                     ErrorState(
                         title = "Service Connection Error",

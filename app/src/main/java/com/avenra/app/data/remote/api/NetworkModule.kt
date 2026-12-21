@@ -22,7 +22,7 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(): OkHttpClient {
+    fun provideOkHttpClient(warmupMonitor: BackendWarmupMonitor): OkHttpClient {
         val loggingInterceptor = HttpLoggingInterceptor().apply {
             level = if (BuildConfig.DEBUG) {
                 HttpLoggingInterceptor.Level.BASIC
@@ -33,7 +33,8 @@ object NetworkModule {
         val transientRetryInterceptor = TransientRetryInterceptor(
             maxRetries = 2,
             initialDelayMs = 1000L,
-            backoffMultiplier = 2.0
+            backoffMultiplier = 2.0,
+            onWarming = warmupMonitor::invalidateReadyCache
         )
 
         return OkHttpClient.Builder()
@@ -56,4 +57,9 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideApiService(retrofit: Retrofit): ApiService = retrofit.create(ApiService::class.java)
+
+    @Provides
+    @Singleton
+    fun provideBackendWarmupMonitor(): BackendWarmupMonitor =
+        BackendWarmupMonitor(baseUrl = BuildConfig.BASE_URL)
 }

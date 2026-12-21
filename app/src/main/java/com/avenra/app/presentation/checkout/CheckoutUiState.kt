@@ -29,6 +29,7 @@ sealed interface CheckoutUiState {
         val isPriceChanged: Boolean = false,
         val isOutOfStock: Boolean = false,
         val isExpired: Boolean = false,
-        val shippingAddress: ShippingAddress? = null
+        val shippingAddress: ShippingAddress? = null,
+        val retryConfirmation: QuoteSuccess? = null
     ) : CheckoutUiState
 }

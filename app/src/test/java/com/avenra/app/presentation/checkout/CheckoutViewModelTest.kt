@@ -1,8 +1,10 @@
 package com.avenra.app.presentation.checkout
 
+import androidx.lifecycle.viewModelScope
 import com.avenra.app.data.local.dao.CartDao
 import com.avenra.app.data.local.entity.CartEntity
 import com.avenra.app.data.local.session.SessionStorage
+import com.avenra.app.data.remote.api.BackendWarmingException
 import com.avenra.app.data.remote.api.StubApiService
 import com.avenra.app.data.remote.dto.CheckoutQuoteRequestDto
 import com.avenra.app.data.remote.dto.CheckoutQuoteResponseDto
@@ -15,6 +17,11 @@ import com.avenra.app.domain.model.Product
 import com.avenra.app.domain.model.ShippingAddress
 import com.avenra.app.domain.model.UserProfile
 import com.google.gson.Gson
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -23,8 +30,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -40,6 +49,7 @@ import org.junit.Before
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
+import java.net.SocketTimeoutException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CheckoutViewModelTest {
@@ -57,6 +67,7 @@ class CheckoutViewModelTest {
     }
 
     private class FakeCartDao : CartDao {
+        var beforeClear: suspend () -> Unit = {}
         val itemsFlow = MutableStateFlow<List<CartEntity>>(emptyList())
 
         override fun observeCartItems(): Flow<List<CartEntity>> = itemsFlow
@@ -75,6 +86,7 @@ class CheckoutViewModelTest {
             itemsFlow.value = itemsFlow.value.filterNot { it.id == id }
         }
         override suspend fun clearCart() {
+            beforeClear()
             itemsFlow.value = emptyList()
         }
     }
@@ -114,9 +126,15 @@ class CheckoutViewModelTest {
         var lastIdempotencyKey: String? = null,
         var orderRequestCount: Int = 0,
         val capturedIdempotencyKeys: MutableList<String> = mutableListOf(),
+        var firstOrderFailure: Exception? = null,
         var lastQuoteDeliveryMethod: String? = null
     ) : StubApiService() {
+        var quoteRequests = 0
+        val attempts = mutableListOf<CreateOrderRequestDto>()
+        val orders = mutableMapOf<String, OrderResponseDto>()
+
         override suspend fun createCheckoutQuote(token: String, request: CheckoutQuoteRequestDto): CheckoutQuoteResponseDto {
+            quoteRequests++
             lastQuoteDeliveryMethod = request.deliveryMethod
             if (!quoteShouldSucceed) {
                 val errorBody = "{\"status\":\"error\",\"code\":\"$quoteErrorCode\",\"message\":\"$quoteErrorMessage\"}"
@@ -127,7 +145,7 @@ class CheckoutViewModelTest {
             val deliveryFee = if (request.deliveryMethod == "EXPRESS") 100.0 else 50.0
             val subtotal = request.items.sumOf { 100.0 * it.quantity }
             return CheckoutQuoteResponseDto(
-                quoteId = "quote_test_${request.deliveryMethod.lowercase()}_123",
+                quoteId = "quote_test_${request.deliveryMethod.lowercase()}_${quoteRequests}",
                 items = request.items.map {
                     QuoteItemSnapshotDto(
                         productId = it.productId,
@@ -151,13 +169,17 @@ class CheckoutViewModelTest {
             orderRequestCount++
             lastIdempotencyKey = idempotencyKey
             capturedIdempotencyKeys.add(idempotencyKey)
+            attempts += request
+            val failure = firstOrderFailure.takeIf { orderRequestCount == 1 }
+            if (failure != null && failure !is SocketTimeoutException) throw failure
+            orders[idempotencyKey]?.let { return it }
             if (!orderShouldSucceed) {
                 val errorBody = "{\"status\":\"error\",\"code\":\"$orderErrorCode\",\"message\":\"$orderErrorMessage\"}"
                     .toResponseBody("application/json".toMediaTypeOrNull())
                 val statusCode = if (orderErrorCode == "UNAUTHORIZED") 401 else 409
                 throw HttpException(Response.error<Any>(statusCode, errorBody))
             }
-            return OrderResponseDto(
+            val order = OrderResponseDto(
                 orderId = "ord_test_999",
                 orderReference = "AVN-TEST-999",
                 quoteId = request.quoteId,
@@ -169,6 +191,10 @@ class CheckoutViewModelTest {
                 status = "CONFIRMED",
                 createdAt = "2026-08-14T19:00:00Z"
             )
+            orders[idempotencyKey] = order
+            // Simulate a successful write followed by a lost response.
+            if (failure != null) throw failure
+            return order
         }
 
         override suspend fun revokeSession(token: String) = Unit
@@ -188,7 +214,7 @@ class CheckoutViewModelTest {
         val fakeDao = FakeCartDao()
         val cartRepo = CartRepository(fakeDao)
         val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
-        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage, PendingCheckoutOrders())
 
         viewModel.requestQuote(ShippingAddress(fullName = "", phone = "", city = "", addressLine = ""))
 
@@ -205,7 +231,7 @@ class CheckoutViewModelTest {
         val fakeDao = FakeCartDao()
         val cartRepo = CartRepository(fakeDao)
         val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
-        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage, PendingCheckoutOrders())
 
         viewModel.requestQuote(sampleAddress)
         advanceUntilIdle()
@@ -226,7 +252,7 @@ class CheckoutViewModelTest {
         )
         val cartRepo = CartRepository(fakeDao)
         val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
-        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage, PendingCheckoutOrders())
 
         viewModel.requestQuote(sampleAddress, deliveryMethod = "STANDARD")
         advanceUntilIdle()
@@ -234,7 +260,7 @@ class CheckoutViewModelTest {
         val state = viewModel.uiState.value
         assertTrue(state is CheckoutUiState.QuoteSuccess)
         val quoteState = state as CheckoutUiState.QuoteSuccess
-        assertEquals("quote_test_standard_123", quoteState.quote.quoteId)
+        assertEquals("quote_test_standard_1", quoteState.quote.quoteId)
         assertEquals(200.0, quoteState.quote.itemSubtotal, 0.001)
         assertEquals(50.0, quoteState.quote.deliveryFee, 0.001)
         assertEquals(250.0, quoteState.quote.finalTotal, 0.001)
@@ -256,7 +282,7 @@ class CheckoutViewModelTest {
         )
         val cartRepo = CartRepository(fakeDao)
         val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
-        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage, PendingCheckoutOrders())
 
         viewModel.requestQuote(sampleAddress)
         advanceUntilIdle()
@@ -283,7 +309,7 @@ class CheckoutViewModelTest {
         )
         val cartRepo = CartRepository(fakeDao)
         val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
-        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage, PendingCheckoutOrders())
 
         // Generate initial quote
         viewModel.requestQuote(sampleAddress)
@@ -342,7 +368,7 @@ class CheckoutViewModelTest {
         )
         val cartRepo = CartRepository(fakeDao)
         val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
-        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage, PendingCheckoutOrders())
 
         // 1. Initial Quote
         viewModel.requestQuote(sampleAddress)
@@ -352,7 +378,7 @@ class CheckoutViewModelTest {
         // 2. Order fails due to QUOTE_EXPIRED
         fakeApi.orderShouldSucceed = false
         fakeApi.orderErrorCode = "QUOTE_EXPIRED"
-        fakeApi.orderErrorMessage = "Quote quote_test_standard_123 has expired. Please refresh your quote."
+        fakeApi.orderErrorMessage = "Quote quote_test_standard_1 has expired. Please refresh your quote."
 
         viewModel.confirmOrder()
         advanceUntilIdle()
@@ -389,49 +415,229 @@ class CheckoutViewModelTest {
     // Target Verification 3: IDEMPOTENCY RETRY & DUPLICATE PROTECTION
     // -------------------------------------------------------------
     @Test
-    fun idempotencyRetry_transientFailure_reusesSameKeyForSameQuote_andNewKeyForNewQuote() = runTest(testDispatcher) {
-        val fakeApi = FakeCheckoutApiService()
-        val fakeStorage = FakeSessionStorage()
-        fakeStorage.saveSession(UserProfile(id = "u1", fullName = "User", email = "u@a.com"), "tok_123")
-        val fakeDao = FakeCartDao()
-        fakeDao.upsertCartItem(
-            CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "", price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
-        )
-        val cartRepo = CartRepository(fakeDao)
-        val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
-        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
+    fun lostOrderResponse_manualRetryRecoversOneOrder() = runTest(testDispatcher) {
+        verifyManualRetry(SocketTimeoutException("response lost"), expectedOrdersBeforeRetry = 1)
+    }
 
-        viewModel.requestQuote(sampleAddress)
+    @Test
+    fun warmingOrder_manualRetryPreservesQuoteAndCart() = runTest(testDispatcher) {
+        verifyManualRetry(BackendWarmingException(), expectedOrdersBeforeRetry = 0)
+    }
+
+    @Test
+    fun cancelledConfirmationRestoresConfirmationAndReleasesSubmissionGuard() = runTest(testDispatcher) {
+        verifyManualRetry(CancellationException("cancelled"), expectedOrdersBeforeRetry = 0)
+    }
+
+    private suspend fun TestScope.verifyManualRetry(
+        failure: Exception,
+        expectedOrdersBeforeRetry: Int
+    ) {
+        val api = FakeCheckoutApiService(firstOrderFailure = failure)
+        val storage = FakeSessionStorage()
+        storage.saveSession(UserProfile("u1", "Test", "user@example.test"), "session")
+        val dao = FakeCartDao()
+        val item = CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "",
+            price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
+        dao.upsertCartItem(item)
+        val vm = CheckoutViewModel(CheckoutRepository(api, storage, Gson()), CartRepository(dao), storage, PendingCheckoutOrders())
+        vm.requestQuote(sampleAddress)
         advanceUntilIdle()
-        val quoteState = viewModel.uiState.value as CheckoutUiState.QuoteSuccess
-
-        // Simulate transient network / 500 failure on order creation
-        fakeApi.orderShouldSucceed = false
-        fakeApi.orderErrorCode = "NETWORK_ERROR"
-        fakeApi.orderErrorMessage = "Transient connection failure"
-
-        viewModel.confirmOrder()
-        advanceUntilIdle()
-        assertTrue(viewModel.uiState.value is CheckoutUiState.Error)
-        val firstKey = fakeApi.lastIdempotencyKey
-        assertNotNull(firstKey)
-
-        // User navigates back to quote or confirms same quote retry
-        // When retrying the same quote without requesting a new quote:
-        viewModel.backToAddress(sampleAddress)
-        // Reset quote state to test quote idempotency key preservation
-        viewModel.requestQuote(sampleAddress)
-        advanceUntilIdle()
-        val secondQuoteKey = fakeApi.lastIdempotencyKey
-
-        // Confirm new quote
-        fakeApi.orderShouldSucceed = true
-        viewModel.confirmOrder()
+        val original = vm.uiState.value as CheckoutUiState.QuoteSuccess
+        vm.confirmOrder()
         advanceUntilIdle()
 
-        val thirdKey = fakeApi.lastIdempotencyKey
-        assertNotNull(thirdKey)
-        assertNotEquals("New quote generates new Idempotency-Key", firstKey, thirdKey)
+        assertEquals(1, api.orderRequestCount)
+        assertEquals(expectedOrdersBeforeRetry, api.orders.size)
+        assertEquals(listOf(item), dao.itemsFlow.value)
+        val key = api.capturedIdempotencyKeys.single()
+        assertTrue(key.isNotBlank())
+        if (failure is CancellationException) {
+            assertEquals(original, vm.uiState.value)
+            vm.confirmOrder()
+        } else {
+            val error = vm.uiState.value as CheckoutUiState.Error
+            assertEquals(original, error.retryConfirmation)
+            assertEquals(sampleAddress, error.shippingAddress)
+            vm.retry()
+            vm.retry() // A double tap must not start a third confirmation.
+        }
+        advanceUntilIdle()
+
+        assertEquals(1, api.quoteRequests)
+        assertEquals(2, api.orderRequestCount)
+        assertEquals(listOf(key, key), api.capturedIdempotencyKeys)
+        assertEquals(listOf(original.quote.quoteId, original.quote.quoteId), api.attempts.map { it.quoteId })
+        assertEquals(api.attempts.first(), api.attempts.last())
+        val address = api.attempts.first().shippingAddress
+        assertEquals(sampleAddress, ShippingAddress(address.fullName, address.phone, address.city, address.addressLine))
+        assertEquals(1, api.orders.size)
+        val confirmed = vm.uiState.value as CheckoutUiState.OrderSuccess
+        assertEquals(api.orders.getValue(key).orderId, confirmed.orderResult.orderId)
+        assertTrue(dao.itemsFlow.value.isEmpty())
+    }
+
+    @Test
+    fun reopeningCheckoutAfterLostResponseReusesQuoteAndKey() = runTest(testDispatcher) {
+        val api = FakeCheckoutApiService(firstOrderFailure = SocketTimeoutException("response lost"))
+        val storage = FakeSessionStorage()
+        storage.saveSession(UserProfile("u1", "Test", "user@example.test"), "session")
+        val dao = FakeCartDao()
+        val item = CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "",
+            price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
+        dao.upsertCartItem(item)
+        val orders = PendingCheckoutOrders()
+        fun openCheckout() =
+            CheckoutViewModel(CheckoutRepository(api, storage, Gson()), CartRepository(dao), storage, orders)
+        val original = openCheckout()
+        original.requestQuote(sampleAddress)
+        advanceUntilIdle()
+        val quote = original.uiState.value as CheckoutUiState.QuoteSuccess
+        original.confirmOrder()
+        advanceUntilIdle()
+        assertEquals(1, api.orders.size)
+        assertEquals(listOf(item), dao.itemsFlow.value)
+        original.viewModelScope.cancel()
+
+        val reopened = openCheckout()
+        assertEquals(quote, (reopened.uiState.value as CheckoutUiState.Error).retryConfirmation)
+        reopened.backToAddress()
+        reopened.requestQuote(sampleAddress.copy(city = "Alexandria"))
+        reopened.confirmOrder()
+        advanceUntilIdle()
+        assertEquals(1, api.quoteRequests)
+        assertEquals(1, api.orderRequestCount)
+
+        reopened.retry()
+        advanceUntilIdle()
+        assertEquals(2, api.orderRequestCount)
+        assertEquals(1, api.quoteRequests)
+        val firstKey = api.capturedIdempotencyKeys.first()
+        assertTrue(firstKey.isNotBlank())
+        assertEquals(listOf(firstKey, firstKey), api.capturedIdempotencyKeys)
+        assertEquals(api.attempts.first(), api.attempts.last())
+        assertEquals(1, api.orders.size)
+        assertEquals(api.orders.getValue(firstKey).orderId,
+            (reopened.uiState.value as CheckoutUiState.OrderSuccess).orderResult.orderId)
+        assertTrue(dao.itemsFlow.value.isEmpty())
+    }
+
+    @Test
+    fun changedSessionCannotReplayOrReplaceUncertainOrder() = runTest(testDispatcher) {
+        val api = FakeCheckoutApiService(firstOrderFailure = SocketTimeoutException("response lost"))
+        val storage = FakeSessionStorage()
+        val user = UserProfile("u1", "Test", "user@example.test")
+        storage.saveSession(user, "session")
+        val dao = FakeCartDao()
+        dao.upsertCartItem(CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "",
+            price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black"))
+        val orders = PendingCheckoutOrders()
+        fun openCheckout() =
+            CheckoutViewModel(CheckoutRepository(api, storage, Gson()), CartRepository(dao), storage, orders)
+        val original = openCheckout()
+        original.requestQuote(sampleAddress)
+        advanceUntilIdle()
+        original.confirmOrder()
+        advanceUntilIdle()
+        original.viewModelScope.cancel()
+
+        storage.saveSession(user, "another-session")
+        val reopened = openCheckout()
+        val state = reopened.uiState.value as CheckoutUiState.Error
+        assertNull(state.retryConfirmation)
+        assertTrue(state.message.contains("Order History"))
+        reopened.retry()
+        reopened.requestQuote(sampleAddress)
+        reopened.confirmOrder()
+        advanceUntilIdle()
+        assertEquals(1, api.quoteRequests)
+        assertEquals(1, api.orderRequestCount)
+        assertEquals(1, api.orders.size)
+    }
+
+    @Test
+    fun rejectedQuoteAfterLostResponseDoesNotUnlockNewOrder() = runTest(testDispatcher) {
+        val api = FakeCheckoutApiService(firstOrderFailure = SocketTimeoutException("response lost"))
+        val storage = FakeSessionStorage()
+        storage.saveSession(UserProfile("u1", "Test", "user@example.test"), "session")
+        val dao = FakeCartDao()
+        dao.upsertCartItem(CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "",
+            price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black"))
+        val vm = CheckoutViewModel(CheckoutRepository(api, storage, Gson()), CartRepository(dao),
+            storage, PendingCheckoutOrders())
+        vm.requestQuote(sampleAddress)
+        advanceUntilIdle()
+        vm.confirmOrder()
+        advanceUntilIdle()
+        assertEquals(1, api.orders.size)
+
+        // The server can no longer return the earlier result for this key.
+        api.orders.clear()
+        api.orderShouldSucceed = false
+        api.orderErrorCode = "QUOTE_EXPIRED"
+        api.orderErrorMessage = "The checkout quote has expired."
+        vm.retry()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value as CheckoutUiState.Error
+        assertTrue(state.message.contains("Order History"))
+        assertNotNull(state.retryConfirmation)
+        vm.requestQuote(sampleAddress)
+        vm.confirmOrder()
+        advanceUntilIdle()
+        assertEquals(1, api.quoteRequests)
+        assertEquals(2, api.orderRequestCount)
+        assertEquals(1, api.capturedIdempotencyKeys.distinct().size)
+        assertEquals(1, dao.itemsFlow.value.size)
+    }
+
+    @Test
+    fun cancellationWhileClearingCartKeepsConfirmedOrderAndNeverResubmits() = runTest(testDispatcher) {
+        val api = FakeCheckoutApiService()
+        val storage = FakeSessionStorage()
+        storage.saveSession(UserProfile("u1", "Test", "user@example.test"), "session")
+        val dao = FakeCartDao()
+        val item = CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "",
+            price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
+        dao.upsertCartItem(item)
+        val clearingCart = CompletableDeferred<Unit>()
+        dao.beforeClear = {
+            clearingCart.complete(Unit)
+            awaitCancellation()
+        }
+        val orders = PendingCheckoutOrders()
+        fun openCheckout() =
+            CheckoutViewModel(CheckoutRepository(api, storage, Gson()), CartRepository(dao), storage, orders)
+        val vm = openCheckout()
+        vm.requestQuote(sampleAddress)
+        advanceUntilIdle()
+        vm.confirmOrder()
+        runCurrent()
+        assertTrue(clearingCart.isCompleted)
+        assertEquals(1, api.orders.size)
+        assertEquals(listOf(item), dao.itemsFlow.value)
+        assertEquals(CheckoutUiState.OrderSubmitting, vm.uiState.value)
+
+        val submission = vm.viewModelScope.coroutineContext[Job]!!.children.single()
+        submission.cancel()
+        advanceUntilIdle()
+        assertTrue(submission.isCancelled)
+        val confirmed = vm.uiState.value as CheckoutUiState.OrderSuccess
+        assertEquals(api.orders.values.single().orderId, confirmed.orderResult.orderId)
+        assertEquals(listOf(item), dao.itemsFlow.value)
+        vm.retry()
+        vm.confirmOrder()
+        vm.requestQuote(sampleAddress)
+        assertEquals(1, api.orderRequestCount)
+
+        vm.viewModelScope.cancel()
+        dao.beforeClear = {}
+        val reopened = openCheckout()
+        advanceUntilIdle()
+        assertEquals(confirmed, reopened.uiState.value)
+        assertTrue(dao.itemsFlow.value.isEmpty())
+        assertEquals(1, api.quoteRequests)
+        assertEquals(1, api.orderRequestCount)
     }
 
     @Test
@@ -445,7 +651,7 @@ class CheckoutViewModelTest {
         )
         val cartRepo = CartRepository(fakeDao)
         val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
-        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage, PendingCheckoutOrders())
 
         viewModel.requestQuote(sampleAddress)
         advanceUntilIdle()
@@ -473,7 +679,7 @@ class CheckoutViewModelTest {
         )
         val cartRepo = CartRepository(fakeDao)
         val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
-        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage, PendingCheckoutOrders())
 
         // 1. STANDARD Delivery Request
         viewModel.requestQuote(sampleAddress, deliveryMethod = "STANDARD")
@@ -507,7 +713,7 @@ class CheckoutViewModelTest {
         )
         val cartRepo = CartRepository(fakeDao)
         val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
-        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage, PendingCheckoutOrders())
 
         viewModel.requestQuote(sampleAddress)
         advanceUntilIdle()
@@ -543,7 +749,7 @@ class CheckoutViewModelTest {
         )
         val cartRepo = CartRepository(fakeDao)
         val checkoutRepo = CheckoutRepository(fakeApi, fakeStorage, Gson())
-        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage)
+        val viewModel = CheckoutViewModel(checkoutRepo, cartRepo, fakeStorage, PendingCheckoutOrders())
 
         viewModel.requestQuote(sampleAddress)
         advanceUntilIdle()
