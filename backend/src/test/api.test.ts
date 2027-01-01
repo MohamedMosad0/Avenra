@@ -425,10 +425,15 @@ async function runTests() {
     });
     const priceChangeQuote = (await priceChangeQuoteRes.json()) as any;
 
-    // Simulate price modification in catalog service
+    // Simulate a change to the effective checkout price.
     const targetProduct = catalogService.getProductById(sampleProduct.id)!;
     const originalPrice = targetProduct.price;
-    targetProduct.price += 100;
+    const originalDiscountPrice = targetProduct.discountPrice;
+    if (originalDiscountPrice !== undefined) {
+      targetProduct.discountPrice = originalDiscountPrice + 100;
+    } else {
+      targetProduct.price = originalPrice + 100;
+    }
     try {
       const orderPriceChangeRes = await fetch(`${baseUrl}/orders`, {
         method: "POST",
@@ -443,6 +448,7 @@ async function runTests() {
       assertErrorResponse(await orderPriceChangeRes.json(), "PRICE_CHANGED", "Price Change Order");
     } finally {
       targetProduct.price = originalPrice;
+      targetProduct.discountPrice = originalDiscountPrice;
     }
     console.log("  PASSED");
 
