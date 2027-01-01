@@ -1,10 +1,10 @@
 package com.avenra.app.presentation.cart
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avenra.app.data.repository.CartRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -12,10 +12,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-class CartViewModel(
-    application: Application,
-    private val repository: CartRepository = CartRepository.getInstance(application)
-) : AndroidViewModel(application) {
+@HiltViewModel
+class CartViewModel @Inject constructor(
+    private val repository: CartRepository
+) : ViewModel() {
 
     val uiState: StateFlow<CartUiState> = repository.cartItems
         .map { items ->
@@ -62,13 +62,6 @@ class CartViewModel(
     fun clearCart() {
         viewModelScope.launch {
             repository.clearCart()
-        }
-    }
-
-    class Factory(private val application: Application) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-            return CartViewModel(application) as T
         }
     }
 }

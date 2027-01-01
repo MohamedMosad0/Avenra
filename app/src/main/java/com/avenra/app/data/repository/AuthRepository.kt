@@ -1,10 +1,8 @@
 package com.avenra.app.data.repository
 
-import android.content.Context
 import com.avenra.app.data.local.session.SessionStorage
-import com.avenra.app.data.local.session.UserSessionStorage
 import com.avenra.app.data.remote.api.ApiService
-import com.avenra.app.data.remote.api.NetworkModule
+import com.avenra.app.data.remote.api.BackendWarmingException
 import com.avenra.app.data.remote.dto.SignInRequestDto
 import com.avenra.app.data.remote.dto.SignUpRequestDto
 import com.avenra.app.domain.model.DataError
@@ -12,18 +10,18 @@ import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.domain.model.UserProfile
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
 import retrofit2.HttpException
 import java.io.IOException
 
-class AuthRepository(
-    private val apiService: ApiService = NetworkModule.apiService,
-    private val sessionStorage: SessionStorage
+class AuthRepository @Inject constructor(
+    private val apiService: ApiService,
+    private val sessionStorage: SessionStorage,
+    private val gson: Gson
 ) {
-    private val gson = Gson()
-
     val currentUser: StateFlow<UserProfile?> = sessionStorage.currentUser
     val isLoggedIn: StateFlow<Boolean> = sessionStorage.isLoggedIn
 
@@ -48,6 +46,8 @@ class AuthRepository(
             emit(NetworkResult.Success(userProfile))
         } catch (e: HttpException) {
             emit(NetworkResult.Error(parseHttpError(e), e))
+        } catch (e: BackendWarmingException) {
+            emit(NetworkResult.Error(DataError.Warming, e))
         } catch (e: IOException) {
             emit(NetworkResult.Error(DataError.Network, e))
         } catch (e: Exception) {
@@ -70,6 +70,8 @@ class AuthRepository(
             emit(NetworkResult.Success(userProfile))
         } catch (e: HttpException) {
             emit(NetworkResult.Error(parseHttpError(e), e))
+        } catch (e: BackendWarmingException) {
+            emit(NetworkResult.Error(DataError.Warming, e))
         } catch (e: IOException) {
             emit(NetworkResult.Error(DataError.Network, e))
         } catch (e: Exception) {
@@ -94,6 +96,8 @@ class AuthRepository(
                 sessionStorage.clearSession()
             }
             emit(NetworkResult.Error(parseHttpError(e), e))
+        } catch (e: BackendWarmingException) {
+            emit(NetworkResult.Error(DataError.Warming, e))
         } catch (e: IOException) {
             val cached = sessionStorage.getUserProfile()
             if (cached != null) {
@@ -132,23 +136,6 @@ class AuthRepository(
             }
         } catch (_: Exception) {
             DataError.Server(statusCode = exception.code())
-        }
-    }
-
-    companion object {
-        @Volatile
-        private var INSTANCE: AuthRepository? = null
-
-        fun getInstance(context: Context): AuthRepository {
-            return INSTANCE ?: synchronized(this) {
-                val sessionStorage = UserSessionStorage.getInstance(context)
-                val instance = AuthRepository(
-                    apiService = NetworkModule.apiService,
-                    sessionStorage = sessionStorage
-                )
-                INSTANCE = instance
-                instance
-            }
         }
     }
 }

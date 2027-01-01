@@ -89,9 +89,6 @@ class UserSessionStorage(
         private const val KEY_USER_PHONE = "user_phone"
         private const val KEY_USER_ADDRESS = "user_address"
 
-        @Volatile
-        private var INSTANCE: UserSessionStorage? = null
-
         fun createEncryptedPrefs(context: Context): SharedPreferences {
             val masterKey = MasterKey.Builder(context.applicationContext)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -104,15 +101,6 @@ class UserSessionStorage(
                 EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
-        }
-
-        fun getInstance(context: Context): UserSessionStorage {
-            return INSTANCE ?: synchronized(this) {
-                val encryptedPrefs = createEncryptedPrefs(context)
-                val instance = UserSessionStorage(encryptedPrefs)
-                INSTANCE = instance
-                instance
-            }
         }
     }
 }

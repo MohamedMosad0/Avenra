@@ -2,18 +2,19 @@ package com.avenra.app.data.repository
 
 import com.avenra.app.data.local.session.SessionStorage
 import com.avenra.app.data.remote.api.ApiService
-import com.avenra.app.data.remote.api.NetworkModule
+import com.avenra.app.data.remote.api.BackendWarmingException
 import com.avenra.app.domain.model.DataError
 import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.domain.model.OrderHistoryItem
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import retrofit2.HttpException
 import java.io.IOException
 import java.time.Instant
 
-class OrderHistoryRepository(
+class OrderHistoryRepository @Inject constructor(
     private val sessionStorage: SessionStorage,
-    private val apiService: ApiService = NetworkModule.apiService
+    private val apiService: ApiService
 ) {
     val currentUser = sessionStorage.currentUser
 
@@ -39,6 +40,8 @@ class OrderHistoryRepository(
         } catch (e: HttpException) {
             val error = if (e.code() == 401) DataError.Unauthorized else DataError.Server(e.code())
             NetworkResult.Error(error, e)
+        } catch (e: BackendWarmingException) {
+            NetworkResult.Error(DataError.Warming, e)
         } catch (e: IOException) {
             NetworkResult.Error(DataError.Network, e)
         } catch (e: Exception) {

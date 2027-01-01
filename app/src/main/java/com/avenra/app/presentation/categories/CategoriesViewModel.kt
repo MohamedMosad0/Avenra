@@ -1,20 +1,21 @@
 package com.avenra.app.presentation.categories
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.avenra.app.data.repository.CartRepository
 import com.avenra.app.data.repository.CategoryRepository
 import com.avenra.app.domain.model.Category
 import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.presentation.util.toDisplayMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-class CategoriesViewModel(
+@HiltViewModel
+class CategoriesViewModel @Inject constructor(
     private val repository: CategoryRepository,
     private val cartRepository: CartRepository
 ) : ViewModel() {
@@ -62,17 +63,5 @@ class CategoriesViewModel(
 
     fun retry() {
         loadCategories()
-    }
-
-    class Factory(context: Context) : ViewModelProvider.Factory {
-        private val appContext = context.applicationContext
-
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CategoriesViewModel(
-                repository = CategoryRepository(),
-                cartRepository = CartRepository.getInstance(appContext)
-            ) as T
-        }
     }
 }

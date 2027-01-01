@@ -1,16 +1,15 @@
 package com.avenra.app.data.repository
 
-import android.content.Context
 import com.avenra.app.data.local.dao.CartDao
-import com.avenra.app.data.local.db.AppDatabase
 import com.avenra.app.data.local.entity.CartEntity
 import com.avenra.app.domain.model.CartItem
 import com.avenra.app.domain.model.Product
 import com.avenra.app.domain.model.WishlistItem
+import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-class CartRepository(
+class CartRepository @Inject constructor(
     private val cartDao: CartDao
 ) {
     val cartItems: Flow<List<CartItem>> = cartDao.observeCartItems().map { entities ->
@@ -106,20 +105,6 @@ class CartRepository(
 
     suspend fun clearCart() {
         cartDao.clearCart()
-    }
-
-    companion object {
-        @Volatile
-        private var INSTANCE: CartRepository? = null
-
-        fun getInstance(context: Context): CartRepository {
-            return INSTANCE ?: synchronized(this) {
-                val db = AppDatabase.getInstance(context)
-                val repository = CartRepository(db.cartDao())
-                INSTANCE = repository
-                repository
-            }
-        }
     }
 }
 

@@ -2,80 +2,127 @@ name: Android CI
 
 on:
   push:
-    branches: [main]
-    tags: ['v*.*.*']
+    branches: [main, codex/avenra-mvp-release]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  android:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Make Gradle wrapper executable
-        run: chmod +x gradlew
+      - name: Run Android unit tests and build the debug APK
+        run: bash gradlew testDebugUnitTest assembleDebug --no-daemon
 
-      - name: Run debug unit tests
-        run: ./gradlew testDebugUnitTest --no-daemon
-
-      - name: Assemble debug APK
-        run: ./gradlew assembleDebug --no-daemon
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+  backend:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+
+    defaults:
+      run:
+        working-directory: backend
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - run: npm ci
+      - run: npm test
+
+  signed-apk:
+    if: >-
+      github.actor == github.repository_owner &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/codex/avenra-mvp-release') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    needs: [android, backend]
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Make Gradle wrapper executable
-        run: chmod +x gradlew
-
-      - name: Decode release keystore
-        id: keystore
+      - name: Build signed release APK
+        shell: bash
         env:
           AVENRA_RELEASE_KEYSTORE_B64: ${{ secrets.AVENRA_RELEASE_KEYSTORE_B64 }}
-        run: |
-          key_store_path="$(mktemp "$RUNNER_TEMP/avenra-release.XXXXXX")"
-          printf '%s' "$AVENRA_RELEASE_KEYSTORE_B64" | base64 --decode > "$key_store_path"
-          echo "path=$key_store_path" >> "$GITHUB_OUTPUT"
-
-      - name: Assemble signed release APK
-        env:
-          AVENRA_RELEASE_STORE_FILE: ${{ steps.keystore.outputs.path }}
           AVENRA_RELEASE_STORE_PASSWORD: ${{ secrets.AVENRA_RELEASE_STORE_PASSWORD }}
           AVENRA_RELEASE_KEY_ALIAS: ${{ secrets.AVENRA_RELEASE_KEY_ALIAS }}
           AVENRA_RELEASE_KEY_PASSWORD: ${{ secrets.AVENRA_RELEASE_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon
-
-      - name: Locate signed release APK
+          AVENRA_RELEASE_BASE_URL: https://avenra-api.bonto.run/
         run: |
-          apk_path="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          test -n "$apk_path"
-          echo "AVENRA_RELEASE_APK=$apk_path" >> "$GITHUB_ENV"
+          set -euo pipefail
+          set +x
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ -z "$AVENRA_RELEASE_KEYSTORE_B64" || -z "$AVENRA_RELEASE_STORE_PASSWORD" || -z "$AVENRA_RELEASE_KEY_ALIAS" || -z "$AVENRA_RELEASE_KEY_PASSWORD" ]]; then
+            echo "Required signing secret is unavailable."
+            exit 1
+          fi
+          umask 077
+          keystore="$(mktemp "$RUNNER_TEMP/avenra-release.XXXXXX")"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$AVENRA_RELEASE_KEYSTORE_B64" | base64 --decode > "$keystore"
+          test -s "$keystore"
+          AVENRA_RELEASE_STORE_FILE="$keystore" bash gradlew assembleRelease --no-daemon
 
-      - name: Create or update GitHub Release
-        uses: softprops/action-gh-release@v3
+      - name: Verify APK metadata, signature, and signing certificate
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK_PATH: app/build/outputs/apk/release/app-release.apk
+          EXPECTED_SHA256: A14A576A74D4986878437193D6DB633AE2860EE411F6FFDE415D7A28947B4B5D
+        run: |
+          set -euo pipefail
+          test -f "$APK_PATH"
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)"
+          metadata="$("$build_tools/aapt" dump badging "$APK_PATH")"
+          package_line="$(grep '^package:' <<< "$metadata")"
+          printf '%s\n' "$package_line"
+          if [[ "$package_line" != "package: name='com.avenra.app' versionCode='2' versionName='0.1.0'"* ]]; then
+            echo 'Unexpected APK package or version.'
+            exit 1
+          fi
+
+          certificate_output="$("$build_tools/apksigner" verify --verbose --print-certs "$APK_PATH")"
+          mapfile -t fingerprints < <(awk '
+            tolower($0) ~ /^signer #[0-9]+ certificate sha-256 digest:/ {
+              sub(/^[^:]*:[[:space:]]*/, "")
+              gsub(/[:[:space:]]/, "")
+              print toupper($0)
+            }' <<< "$certificate_output")
+          if [[ "${#fingerprints[@]}" != 1 || "${fingerprints[0]:-}" != "$EXPECTED_SHA256" ]]; then
+            printf 'Unexpected signing certificate. Expected %s, received %s\n' "$EXPECTED_SHA256" "${fingerprints[*]:-<none>}"
+            exit 1
+          fi
+          printf 'Verified signing certificate SHA-256: %s\n' "${fingerprints[0]}"
+          sha256sum "$APK_PATH"
+
+      - name: Upload verified release APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          files: ${{ env.AVENRA_RELEASE_APK }}
+          name: avenra-signed-${{ github.sha }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
