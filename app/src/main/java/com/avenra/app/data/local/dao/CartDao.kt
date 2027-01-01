@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.avenra.app.data.local.entity.CartEntity
 import kotlinx.coroutines.flow.Flow
@@ -34,4 +35,18 @@ interface CartDao {
 
     @Query("DELETE FROM cart_items")
     suspend fun clearCart()
+
+    @Query("SELECT * FROM cart_items ORDER BY addedAt DESC, id")
+    suspend fun readCheckoutCart(): List<CartEntity>
+
+    @Query("DELETE FROM cart_items")
+    fun deleteCheckoutCart()
+
+    @Transaction
+    suspend fun clearCheckoutCart(
+        expected: List<CartEntity>,
+        deleteIfCurrent: (() -> Unit) -> Unit
+    ) {
+        if (readCheckoutCart() == expected) deleteIfCurrent(::deleteCheckoutCart)
+    }
 }

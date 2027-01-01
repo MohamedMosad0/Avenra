@@ -35,6 +35,7 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -109,7 +110,7 @@ fun CheckoutScreen(
                         quote = state.quote,
                         address = state.shippingAddress,
                         onConfirmOrder = { viewModel.confirmOrder() },
-                        onChangeAddress = { viewModel.backToAddress(state.shippingAddress) },
+                        onChangeAddress = viewModel::backToAddress,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -124,6 +125,7 @@ fun CheckoutScreen(
                 is CheckoutUiState.OrderSuccess -> {
                     OrderSuccessContent(
                         orderResult = state.orderResult,
+                        onRetryCartCleanup = if (state.canRetryCartCleanup) viewModel::retryCartCleanup else null,
                         onContinueShopping = onOrderSuccess,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -523,6 +525,7 @@ private fun QuoteSummaryContent(
 @Composable
 private fun OrderSuccessContent(
     orderResult: OrderResult,
+    onRetryCartCleanup: (() -> Unit)?,
     onContinueShopping: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -571,6 +574,12 @@ private fun OrderSuccessContent(
             color = TextSecondary,
             modifier = Modifier.padding(horizontal = Spacing.medium)
         )
+
+        if (onRetryCartCleanup != null) {
+            TextButton(onClick = onRetryCartCleanup) {
+                Text("Retry clearing cart")
+            }
+        }
 
         Spacer(modifier = Modifier.height(Spacing.xLarge))
 

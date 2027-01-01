@@ -11,8 +11,6 @@ import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -25,10 +23,7 @@ class OrderHistoryViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            repository.currentUser.map { it?.id }.distinctUntilChanged().collect {
-                request?.cancel()
-                loadOrders()
-            }
+            repository.sessionRevision.collect { loadOrders() }
         }
     }
 
@@ -37,9 +32,13 @@ class OrderHistoryViewModel @Inject constructor(
     }
 
     private fun loadOrders() {
+        request?.cancel()
+        val session = repository.sessionIdentity()
         _uiState.value = OrderHistoryUiState.Loading
         request = viewModelScope.launch {
-            _uiState.value = when (val result = repository.getOrderHistory()) {
+            val result = repository.getOrderHistory(session) ?: return@launch
+            if (repository.sessionIdentity() != session) return@launch
+            _uiState.value = when (result) {
                 is NetworkResult.Success -> if (result.data.isEmpty()) {
                     OrderHistoryUiState.Empty
                 } else {

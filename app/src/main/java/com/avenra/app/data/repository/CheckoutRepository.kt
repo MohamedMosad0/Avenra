@@ -5,7 +5,10 @@ import com.avenra.app.data.remote.dto.CheckoutQuoteItemRequestDto
 import com.avenra.app.data.remote.dto.CheckoutQuoteRequestDto
 import com.avenra.app.data.remote.dto.CreateOrderRequestDto
 import com.avenra.app.data.remote.dto.ShippingAddressDto
+import com.avenra.app.data.local.session.SessionIdentity
 import com.avenra.app.data.local.session.SessionStorage
+import com.avenra.app.data.local.session.sessionIdentity
+import com.avenra.app.data.local.session.ifCurrentSession
 import com.avenra.app.domain.model.CartItem
 import com.avenra.app.domain.model.CheckoutQuote
 import com.avenra.app.domain.model.OrderResult
@@ -30,12 +33,13 @@ class CheckoutRepository @Inject constructor(
     private val sessionStorage: SessionStorage,
     private val gson: Gson
 ) {
-    suspend fun requestQuote(
+    internal suspend fun requestQuote(
         cartItems: List<CartItem>,
         address: ShippingAddress,
-        deliveryMethod: String = "STANDARD"
+        deliveryMethod: String = "STANDARD",
+        session: SessionIdentity = sessionStorage.sessionIdentity()
     ): Result<CheckoutQuote> {
-        val token = sessionStorage.getToken()
+        val token = session.token
             ?: return Result.failure(Exception("No active session found."))
         return try {
             val itemDtos = cartItems.map {
@@ -74,7 +78,7 @@ class CheckoutRepository @Inject constructor(
             Result.success(domainQuote)
         } catch (e: HttpException) {
             if (e.code() == 401) {
-                sessionStorage.clearSession()
+                sessionStorage.ifCurrentSession(session, sessionStorage::clearSession)
             }
             Result.failure(parseHttpError(e))
         } catch (e: CancellationException) {
@@ -84,12 +88,13 @@ class CheckoutRepository @Inject constructor(
         }
     }
 
-    suspend fun createOrder(
+    internal suspend fun createOrder(
         quoteId: String,
         address: ShippingAddress,
-        idempotencyKey: String = UUID.randomUUID().toString()
+        idempotencyKey: String = UUID.randomUUID().toString(),
+        session: SessionIdentity = sessionStorage.sessionIdentity()
     ): Result<OrderResult> {
-        val token = sessionStorage.getToken()
+        val token = session.token
             ?: return Result.failure(Exception("No active session found."))
         return try {
             val addressDto = address.toDto()
@@ -117,7 +122,7 @@ class CheckoutRepository @Inject constructor(
             Result.success(result)
         } catch (e: HttpException) {
             if (e.code() == 401) {
-                sessionStorage.clearSession()
+                sessionStorage.ifCurrentSession(session, sessionStorage::clearSession)
             }
             Result.failure(parseHttpError(e))
         } catch (e: CancellationException) {

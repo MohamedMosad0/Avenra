@@ -14,13 +14,16 @@ import com.avenra.app.presentation.account.AccountViewModel
 import com.avenra.app.presentation.auth.signin.SignInViewModel
 import com.avenra.app.presentation.auth.signup.SignUpViewModel
 import com.google.gson.Gson
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -64,7 +67,12 @@ class AuthViewModelsTest {
         var revokeException: Exception? = null,
         var revokedTokens: MutableList<String> = mutableListOf()
     ) : StubApiService() {
+        var beforeProfileResponse: suspend () -> Unit = {}
+        var beforeAuthenticationResponse: suspend () -> Unit = {}
+        var beforeRevokeResponse: suspend () -> Unit = {}
+
         override suspend fun signUp(request: SignUpRequestDto): AuthResponseDto {
+            beforeAuthenticationResponse()
             if (!shouldSucceed) {
                 val errorBody = "{\"status\":\"error\",\"code\":\"$errorCode\",\"message\":\"$errorMessage\"}"
                     .toResponseBody("application/json".toMediaTypeOrNull())
@@ -84,6 +92,7 @@ class AuthViewModelsTest {
         }
 
         override suspend fun signIn(request: SignInRequestDto): AuthResponseDto {
+            beforeAuthenticationResponse()
             if (!shouldSucceed) {
                 val errorBody = "{\"status\":\"error\",\"code\":\"$errorCode\",\"message\":\"$errorMessage\"}"
                     .toResponseBody("application/json".toMediaTypeOrNull())
@@ -103,6 +112,7 @@ class AuthViewModelsTest {
         }
 
         override suspend fun getProfile(token: String): ProfileResponseDto {
+            beforeProfileResponse()
             if (profileException != null) {
                 throw profileException!!
             }
@@ -124,10 +134,9 @@ class AuthViewModelsTest {
         }
 
         override suspend fun revokeSession(token: String) {
-            if (revokeException != null) {
-                throw revokeException!!
-            }
             revokedTokens.add(token)
+            beforeRevokeResponse()
+            revokeException?.let { throw it }
         }
     }
 
@@ -138,18 +147,23 @@ class AuthViewModelsTest {
         private val _isLoggedIn = MutableStateFlow(false)
         override val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
+        override val sessionRevision = MutableStateFlow(0L)
         private var token: String? = null
 
         override fun saveSession(user: UserProfile, token: String) {
+            val changed = this.token != token || _currentUser.value?.id != user.id
             this.token = token
             _currentUser.value = user.copy(isLoggedIn = true)
             _isLoggedIn.value = true
+            if (changed) sessionRevision.value++
         }
 
         override fun clearSession() {
+            val changed = token != null || _currentUser.value != null
             this.token = null
             _currentUser.value = null
             _isLoggedIn.value = false
+            if (changed) sessionRevision.value++
         }
 
         override fun getToken(): String? = token
@@ -446,6 +460,115 @@ class AuthViewModelsTest {
         assertEquals("usr_cached", (emittedResult as NetworkResult.Success).data.id)
         assertEquals("Cached Offline User", (emittedResult as NetworkResult.Success).data.fullName)
         assertTrue(fakeStorage.isLoggedIn.value)
+    }
+
+    @Test
+    fun lateProfileSuccessCannotRestoreTheOlderSession() = runTest(testDispatcher) {
+        val allowResponse = CompletableDeferred<Unit>()
+        val api = FakeApiService().apply { beforeProfileResponse = { allowResponse.await() } }
+        val storage = FakeSessionStorage()
+        storage.saveSession(UserProfile("original", "Original", ""), "original-token")
+        val repository = AuthRepository(api, storage, Gson())
+        val results = mutableListOf<NetworkResult<UserProfile>>()
+        val request = launch { repository.fetchCurrentProfile().collect { results.add(it) } }
+        runCurrent()
+
+        storage.saveSession(UserProfile("next", "Next", ""), "next-token")
+        allowResponse.complete(Unit)
+        request.join()
+
+        assertTrue(results.isEmpty())
+        assertEquals("next", storage.getUserProfile()?.id)
+        assertEquals("next-token", storage.getToken())
+    }
+
+    @Test
+    fun lateProfile401CannotClearARestoredIdentityWithTheSameToken() = runTest(testDispatcher) {
+        val allowResponse = CompletableDeferred<Unit>()
+        val api = FakeApiService(shouldSucceed = false).apply { beforeProfileResponse = { allowResponse.await() } }
+        val storage = FakeSessionStorage()
+        val user = UserProfile("owner", "Owner", "")
+        storage.saveSession(user, "same-token")
+        val repository = AuthRepository(api, storage, Gson())
+        val results = mutableListOf<NetworkResult<UserProfile>>()
+        val request = launch { repository.fetchCurrentProfile().collect { results.add(it) } }
+        runCurrent()
+
+        storage.clearSession()
+        storage.saveSession(user, "same-token")
+        allowResponse.complete(Unit)
+        request.join()
+
+        assertTrue(results.isEmpty())
+        assertTrue(storage.isLoggedIn.value)
+        assertEquals("same-token", storage.getToken())
+    }
+
+    @Test
+    fun lateSignInDoesNotReplaceNewSessionOrLeaveTheFormLoading() = runTest(testDispatcher) {
+        val allowResponse = CompletableDeferred<Unit>()
+        val api = FakeApiService().apply { beforeAuthenticationResponse = { allowResponse.await() } }
+        val storage = FakeSessionStorage()
+        val viewModel = SignInViewModel(AuthRepository(api, storage, Gson()))
+        viewModel.onEmailChange("original@example.test")
+        viewModel.onPasswordChange("synthetic-password")
+        viewModel.signIn()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isLoading)
+
+        storage.saveSession(UserProfile("next", "Next", ""), "next-token")
+        allowResponse.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isLoading)
+        assertFalse(viewModel.uiState.value.isSuccess)
+        assertNull(viewModel.uiState.value.generalError)
+        assertEquals("next-token", storage.getToken())
+    }
+
+    @Test
+    fun lateSignUpDoesNotReplaceNewSessionOrLeaveTheFormLoading() = runTest(testDispatcher) {
+        val allowResponse = CompletableDeferred<Unit>()
+        val api = FakeApiService().apply { beforeAuthenticationResponse = { allowResponse.await() } }
+        val storage = FakeSessionStorage()
+        val viewModel = SignUpViewModel(AuthRepository(api, storage, Gson()))
+        viewModel.onFullNameChange("Original User")
+        viewModel.onEmailChange("original@example.test")
+        viewModel.onPasswordChange("synthetic-password")
+        viewModel.signUp()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isLoading)
+
+        storage.saveSession(UserProfile("next", "Next", ""), "next-token")
+        allowResponse.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isLoading)
+        assertFalse(viewModel.uiState.value.isSuccess)
+        assertNull(viewModel.uiState.value.generalError)
+        assertEquals("next-token", storage.getToken())
+    }
+
+    @Test
+    fun lateSignOutFailureCannotClearNewSessionOrOverrideAccountScreen() = runTest(testDispatcher) {
+        val allowResponse = CompletableDeferred<Unit>()
+        val unauthorized = HttpException(Response.error<Any>(401, "{}".toResponseBody()))
+        val api = FakeApiService(revokeException = unauthorized).apply {
+            beforeRevokeResponse = { allowResponse.await() }
+        }
+        val storage = FakeSessionStorage()
+        storage.saveSession(UserProfile("original", "Original", ""), "original-token")
+        val viewModel = AccountViewModel(storage, AuthRepository(api, storage, Gson()))
+        viewModel.signOut()
+        runCurrent()
+        assertEquals(listOf("Bearer original-token"), api.revokedTokens)
+
+        storage.saveSession(UserProfile("next", "Next", ""), "next-token")
+        allowResponse.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("next-token", storage.getToken())
+        assertEquals("next", (viewModel.uiState.value as AccountUiState.Success).profile.id)
     }
 
     @Test

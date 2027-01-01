@@ -29,8 +29,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -44,6 +46,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -68,6 +71,7 @@ class CheckoutViewModelTest {
 
     private class FakeCartDao : CartDao {
         var beforeClear: suspend () -> Unit = {}
+        var beforeCheckoutCartRead: suspend () -> Unit = {}
         val itemsFlow = MutableStateFlow<List<CartEntity>>(emptyList())
 
         override fun observeCartItems(): Flow<List<CartEntity>> = itemsFlow
@@ -86,8 +90,24 @@ class CheckoutViewModelTest {
             itemsFlow.value = itemsFlow.value.filterNot { it.id == id }
         }
         override suspend fun clearCart() {
-            beforeClear()
             itemsFlow.value = emptyList()
+        }
+
+        override suspend fun readCheckoutCart(): List<CartEntity> {
+            beforeCheckoutCartRead()
+            return itemsFlow.value.sortedWith(compareByDescending<CartEntity> { it.addedAt }.thenBy { it.id })
+        }
+
+        override fun deleteCheckoutCart() {
+            itemsFlow.value = emptyList()
+        }
+
+        override suspend fun clearCheckoutCart(
+            expected: List<CartEntity>,
+            deleteIfCurrent: (() -> Unit) -> Unit
+        ) {
+            beforeClear()
+            super.clearCheckoutCart(expected, deleteIfCurrent)
         }
     }
 
@@ -99,17 +119,24 @@ class CheckoutViewModelTest {
         override val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
         private var token: String? = null
+        override val sessionRevision = MutableStateFlow(0L)
 
+        @Synchronized
         override fun saveSession(user: UserProfile, token: String) {
+            val changed = this.token != token || _currentUser.value?.id != user.id
             this.token = token
             _currentUser.value = user.copy(isLoggedIn = true)
             _isLoggedIn.value = true
+            if (changed) sessionRevision.value++
         }
 
+        @Synchronized
         override fun clearSession() {
+            val changed = token != null || _currentUser.value != null
             this.token = null
             _currentUser.value = null
             _isLoggedIn.value = false
+            if (changed) sessionRevision.value++
         }
 
         override fun getToken(): String? = token
@@ -132,10 +159,14 @@ class CheckoutViewModelTest {
         var quoteRequests = 0
         val attempts = mutableListOf<CreateOrderRequestDto>()
         val orders = mutableMapOf<String, OrderResponseDto>()
+        var beforeOrderResponse: suspend () -> Unit = {}
+        var beforeQuoteResponse: suspend () -> Unit = {}
+        var beforeOrderConfirmation: suspend () -> Unit = {}
 
         override suspend fun createCheckoutQuote(token: String, request: CheckoutQuoteRequestDto): CheckoutQuoteResponseDto {
             quoteRequests++
             lastQuoteDeliveryMethod = request.deliveryMethod
+            beforeQuoteResponse()
             if (!quoteShouldSucceed) {
                 val errorBody = "{\"status\":\"error\",\"code\":\"$quoteErrorCode\",\"message\":\"$quoteErrorMessage\"}"
                     .toResponseBody("application/json".toMediaTypeOrNull())
@@ -170,6 +201,7 @@ class CheckoutViewModelTest {
             lastIdempotencyKey = idempotencyKey
             capturedIdempotencyKeys.add(idempotencyKey)
             attempts += request
+            beforeOrderConfirmation()
             val failure = firstOrderFailure.takeIf { orderRequestCount == 1 }
             if (failure != null && failure !is SocketTimeoutException) throw failure
             orders[idempotencyKey]?.let { return it }
@@ -194,6 +226,7 @@ class CheckoutViewModelTest {
             orders[idempotencyKey] = order
             // Simulate a successful write followed by a lost response.
             if (failure != null) throw failure
+            beforeOrderResponse()
             return order
         }
 
@@ -611,6 +644,7 @@ class CheckoutViewModelTest {
         val vm = openCheckout()
         vm.requestQuote(sampleAddress)
         advanceUntilIdle()
+        val jobsBeforeSubmission = vm.viewModelScope.coroutineContext[Job]!!.children.toSet()
         vm.confirmOrder()
         runCurrent()
         assertTrue(clearingCart.isCompleted)
@@ -618,7 +652,7 @@ class CheckoutViewModelTest {
         assertEquals(listOf(item), dao.itemsFlow.value)
         assertEquals(CheckoutUiState.OrderSubmitting, vm.uiState.value)
 
-        val submission = vm.viewModelScope.coroutineContext[Job]!!.children.single()
+        val submission = vm.viewModelScope.coroutineContext[Job]!!.children.single { it !in jobsBeforeSubmission }
         submission.cancel()
         advanceUntilIdle()
         assertTrue(submission.isCancelled)
@@ -639,6 +673,391 @@ class CheckoutViewModelTest {
         assertEquals(1, api.quoteRequests)
         assertEquals(1, api.orderRequestCount)
     }
+
+    @Test
+    fun orderResponseAfterUserSwitchKeepsConfirmationOnlyForOriginalSession() = runTest(testDispatcher) {
+        val api = FakeCheckoutApiService()
+        val responseAllowed = CompletableDeferred<Unit>()
+        api.beforeOrderResponse = { responseAllowed.await() }
+        val storage = FakeSessionStorage()
+        val owner = UserProfile("u1", "Original User", "owner@example.test")
+        val otherUser = UserProfile("u2", "Other User", "other@example.test", address = "Other user's address")
+        storage.saveSession(owner, "original-session")
+        val dao = FakeCartDao()
+        val item = CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "",
+            price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
+        dao.upsertCartItem(item)
+        var cartClearCount = 0
+        dao.beforeClear = { cartClearCount++ }
+        val orders = PendingCheckoutOrders()
+        fun openCheckout() =
+            CheckoutViewModel(CheckoutRepository(api, storage, Gson()), CartRepository(dao), storage, orders)
+
+        val vm = openCheckout()
+        vm.requestQuote(sampleAddress)
+        advanceUntilIdle()
+        vm.confirmOrder()
+        runCurrent()
+        val originalEntry = requireNotNull(orders.get(owner.id))
+        val createdOrder = api.orders.getValue(originalEntry.key)
+        assertNull(originalEntry.confirmed)
+        assertEquals(CheckoutUiState.OrderSubmitting, vm.uiState.value)
+
+        storage.saveSession(otherUser, "other-session")
+        val statesAfterSwitch = mutableListOf<CheckoutUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect { statesAfterSwitch += it }
+        }
+        responseAllowed.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(originalEntry, orders.get(owner.id))
+        val confirmed = requireNotNull(originalEntry.confirmed)
+        assertEquals(createdOrder.orderId, confirmed.orderId)
+        assertEquals(createdOrder.orderReference, confirmed.orderReference)
+        assertFalse(originalEntry.submitting)
+        assertEquals(listOf(item), dao.itemsFlow.value)
+        assertEquals(0, cartClearCount)
+
+        val safeError = CheckoutUiState.Error(
+            message = "Your session changed during checkout. Check Order History before trying again."
+        )
+        assertEquals(listOf(CheckoutUiState.OrderSubmitting, safeError), statesAfterSwitch)
+        vm.confirmOrder()
+        vm.retry()
+        assertEquals(
+            ShippingAddress(otherUser.fullName, "", "", otherUser.address),
+            (vm.uiState.value as CheckoutUiState.AddressForm).shippingAddress
+        )
+        vm.confirmOrder()
+        assertNull(orders.get(otherUser.id))
+        assertEquals(1, api.orderRequestCount)
+
+        storage.saveSession(owner, "original-session")
+        val recovered = openCheckout()
+        advanceUntilIdle()
+        assertEquals(CheckoutUiState.OrderSuccess(confirmed), recovered.uiState.value)
+        assertTrue(dao.itemsFlow.value.isEmpty())
+        assertEquals(1, cartClearCount)
+        assertEquals(1, api.quoteRequests)
+        assertEquals(1, api.orderRequestCount)
+        assertEquals(1, api.orders.size)
+    }
+
+    @Test
+    fun changedTokenDuringCancelledCartCleanupCannotSeeOrReplayConfirmedOrder() = runTest(testDispatcher) {
+        val api = FakeCheckoutApiService()
+        val storage = FakeSessionStorage()
+        val owner = UserProfile("u1", "Original User", "owner@example.test")
+        storage.saveSession(owner, "original-session")
+        val dao = FakeCartDao()
+        val item = CartEntity(id = "p1", productId = "prod_1", title = "Sneakers", imageUrl = "",
+            price = 100.0, discountPrice = null, quantity = 2, selectedSize = "42", selectedColor = "Black")
+        dao.upsertCartItem(item)
+        val clearingCart = CompletableDeferred<Unit>()
+        var cartClearCount = 0
+        dao.beforeClear = {
+            cartClearCount++
+            clearingCart.complete(Unit)
+            awaitCancellation()
+        }
+        val orders = PendingCheckoutOrders()
+        fun openCheckout() =
+            CheckoutViewModel(CheckoutRepository(api, storage, Gson()), CartRepository(dao), storage, orders)
+
+        val vm = openCheckout()
+        vm.requestQuote(sampleAddress)
+        advanceUntilIdle()
+        val jobsBeforeSubmission = vm.viewModelScope.coroutineContext[Job]!!.children.toSet()
+        vm.confirmOrder()
+        runCurrent()
+        assertTrue(clearingCart.isCompleted)
+        assertEquals(CheckoutUiState.OrderSubmitting, vm.uiState.value)
+        val originalEntry = requireNotNull(orders.get(owner.id))
+        val confirmed = requireNotNull(originalEntry.confirmed)
+        assertEquals(api.orders.getValue(originalEntry.key).orderId, confirmed.orderId)
+
+        storage.saveSession(owner, "replacement-session")
+        val statesAfterSwitch = mutableListOf<CheckoutUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect { statesAfterSwitch += it }
+        }
+        val submission = vm.viewModelScope.coroutineContext[Job]!!.children.single { it !in jobsBeforeSubmission }
+        submission.cancel()
+        advanceUntilIdle()
+
+        val safeError = CheckoutUiState.Error(
+            message = "Your session changed during checkout. Check Order History before trying again."
+        )
+        assertTrue(submission.isCancelled)
+        assertEquals(listOf(CheckoutUiState.OrderSubmitting, safeError), statesAfterSwitch)
+        assertSame(originalEntry, orders.get(owner.id))
+        assertEquals(confirmed, originalEntry.confirmed)
+        assertFalse(originalEntry.submitting)
+        assertEquals(listOf(item), dao.itemsFlow.value)
+        assertEquals(1, cartClearCount)
+
+        val reopenedInOtherSession = openCheckout()
+        advanceUntilIdle()
+        val hiddenOrder = CheckoutUiState.Error(
+            message = "An earlier order could not be verified in this session. Check Order History."
+        )
+        assertEquals(hiddenOrder, reopenedInOtherSession.uiState.value)
+        reopenedInOtherSession.retry()
+        reopenedInOtherSession.confirmOrder()
+        advanceUntilIdle()
+        assertEquals(hiddenOrder, reopenedInOtherSession.uiState.value)
+        assertEquals(1, api.orderRequestCount)
+        assertEquals(1, cartClearCount)
+
+        storage.saveSession(owner, "original-session")
+        dao.beforeClear = { cartClearCount++ }
+        val recovered = openCheckout()
+        advanceUntilIdle()
+        assertEquals(CheckoutUiState.OrderSuccess(confirmed), recovered.uiState.value)
+        assertTrue(dao.itemsFlow.value.isEmpty())
+        assertEquals(2, cartClearCount)
+        assertEquals(1, api.quoteRequests)
+        assertEquals(1, api.orderRequestCount)
+        assertEquals(1, api.orders.size)
+    }
+
+    private class SessionRaceCheckout {
+        val api = FakeCheckoutApiService()
+        val owner = UserProfile("u1", "Original User", "owner@example.test")
+        val nextUser = UserProfile("u2", "Next User", "next@example.test")
+        val storage = FakeSessionStorage().apply { saveSession(owner, "owner-session") }
+        val dao = FakeCartDao()
+        val item = CartEntity("item", "product", "Test product", "", 100.0, null, 1, "", "", 1L)
+        val pending = PendingCheckoutOrders()
+        val vm = CheckoutViewModel(CheckoutRepository(api, storage, Gson()), CartRepository(dao), storage, pending)
+
+        fun switchUser() = storage.saveSession(nextUser, "next-session")
+    }
+
+    @Test
+    fun sessionChangeWhileReadingCartPreventsOrderSubmission() = runTest(testDispatcher) {
+        val checkout = SessionRaceCheckout()
+        checkout.dao.upsertCartItem(checkout.item)
+        checkout.vm.requestQuote(sampleAddress)
+        advanceUntilIdle()
+
+        val readCart = CompletableDeferred<Unit>()
+        checkout.dao.beforeCheckoutCartRead = { readCart.await() }
+        checkout.vm.confirmOrder()
+        runCurrent()
+        assertEquals(CheckoutUiState.OrderSubmitting, checkout.vm.uiState.value)
+
+        checkout.switchUser()
+        runCurrent()
+        assertEquals(sessionChanged, checkout.vm.uiState.value)
+        readCart.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(sessionChanged, checkout.vm.uiState.value)
+        assertEquals(0, checkout.api.orderRequestCount)
+        assertNull(checkout.pending.get(checkout.owner.id))
+        assertEquals(listOf(checkout.item), checkout.dao.itemsFlow.value)
+    }
+
+    @Test
+    fun lateQuoteCannotReplaceNewSessionQuoteOrExposeOldAddress() = runTest(testDispatcher) {
+        val checkout = SessionRaceCheckout()
+        checkout.dao.upsertCartItem(checkout.item)
+        val oldQuote = CompletableDeferred<Unit>()
+        checkout.api.beforeQuoteResponse = { if (checkout.api.quoteRequests == 1) oldQuote.await() }
+        checkout.vm.requestQuote(sampleAddress)
+        runCurrent()
+        assertEquals(CheckoutUiState.QuoteLoading, checkout.vm.uiState.value)
+
+        checkout.switchUser()
+        runCurrent()
+        assertEquals(sessionChanged, checkout.vm.uiState.value)
+        checkout.vm.confirmOrder()
+        checkout.vm.requestQuote(sampleAddress)
+        assertEquals(sessionChanged, checkout.vm.uiState.value)
+        assertEquals(1, checkout.api.quoteRequests)
+        checkout.vm.retry()
+        val newAddress = sampleAddress.copy(fullName = checkout.nextUser.fullName, addressLine = "New address")
+        checkout.vm.requestQuote(newAddress, deliveryMethod = "EXPRESS")
+        advanceUntilIdle()
+        val currentQuote = checkout.vm.uiState.value as CheckoutUiState.QuoteSuccess
+        assertEquals(newAddress, currentQuote.shippingAddress)
+        assertEquals("quote_test_express_2", currentQuote.quote.quoteId)
+
+        oldQuote.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(currentQuote, checkout.vm.uiState.value)
+        assertEquals(0, checkout.api.orderRequestCount)
+    }
+
+    @Test
+    fun abandonedQuoteCannotReopenTheSummaryAfterReturningToAddress() = runTest(testDispatcher) {
+        val checkout = SessionRaceCheckout()
+        checkout.dao.upsertCartItem(checkout.item)
+        val oldQuote = CompletableDeferred<Unit>()
+        checkout.api.beforeQuoteResponse = { oldQuote.await() }
+        checkout.vm.requestQuote(sampleAddress)
+        runCurrent()
+        assertEquals(CheckoutUiState.QuoteLoading, checkout.vm.uiState.value)
+
+        checkout.vm.backToAddress()
+        val addressForm = checkout.vm.uiState.value as CheckoutUiState.AddressForm
+        oldQuote.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(addressForm, checkout.vm.uiState.value)
+        assertEquals(0, checkout.api.orderRequestCount)
+    }
+
+    @Test
+    fun returningToTheSameCredentialsDoesNotReviveAnEarlierQuote() = runTest(testDispatcher) {
+        val checkout = SessionRaceCheckout()
+        checkout.dao.upsertCartItem(checkout.item)
+        val oldQuote = CompletableDeferred<Unit>()
+        checkout.api.beforeQuoteResponse = { oldQuote.await() }
+        checkout.vm.requestQuote(sampleAddress)
+        runCurrent()
+        assertEquals(CheckoutUiState.QuoteLoading, checkout.vm.uiState.value)
+
+        checkout.storage.clearSession()
+        checkout.storage.saveSession(checkout.owner, "owner-session")
+        oldQuote.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(sessionChanged, checkout.vm.uiState.value)
+        assertEquals(1, checkout.api.quoteRequests)
+        assertEquals(0, checkout.api.orderRequestCount)
+    }
+
+    @Test
+    fun lateUnauthorizedQuoteDoesNotClearNewSession() = runTest(testDispatcher) {
+        val checkout = SessionRaceCheckout()
+        checkout.dao.upsertCartItem(checkout.item)
+        checkout.api.quoteShouldSucceed = false
+        checkout.api.quoteErrorCode = "UNAUTHORIZED"
+        val oldQuote = CompletableDeferred<Unit>()
+        checkout.api.beforeQuoteResponse = { oldQuote.await() }
+        checkout.vm.requestQuote(sampleAddress)
+        runCurrent()
+
+        checkout.switchUser()
+        oldQuote.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(sessionChanged, checkout.vm.uiState.value)
+        assertEquals(checkout.nextUser.id, checkout.storage.getUserProfile()?.id)
+        assertEquals("next-session", checkout.storage.getToken())
+    }
+
+    @Test
+    fun invalidatedSessionAndCancelledUnconfirmedOrderLeaveSafeState() = runTest(testDispatcher) {
+        val checkout = SessionRaceCheckout()
+        checkout.dao.upsertCartItem(checkout.item)
+        checkout.vm.requestQuote(sampleAddress)
+        advanceUntilIdle()
+        checkout.api.beforeOrderConfirmation = { awaitCancellation() }
+        val jobsBeforeSubmission = checkout.vm.viewModelScope.coroutineContext[Job]!!.children.toSet()
+        checkout.vm.confirmOrder()
+        runCurrent()
+        assertEquals(CheckoutUiState.OrderSubmitting, checkout.vm.uiState.value)
+        val submission = checkout.vm.viewModelScope.coroutineContext[Job]!!.children.single { it !in jobsBeforeSubmission }
+
+        checkout.storage.clearSession()
+        submission.cancel()
+        advanceUntilIdle()
+
+        assertTrue(submission.isCancelled)
+        assertEquals(sessionChanged, checkout.vm.uiState.value)
+        val entry = requireNotNull(checkout.pending.get(checkout.owner.id))
+        assertNull(entry.confirmed)
+        assertTrue(entry.uncertain)
+        assertFalse(entry.submitting)
+        assertTrue(checkout.api.orders.isEmpty())
+        assertEquals(1, checkout.api.orderRequestCount)
+        assertEquals(listOf(checkout.item), checkout.dao.itemsFlow.value)
+    }
+
+    @Test
+    fun cartFailureKeepsConfirmedOrderAndRetryOnlyRepeatsLocalCleanup() = runTest(testDispatcher) {
+        val checkout = SessionRaceCheckout()
+        checkout.dao.upsertCartItem(checkout.item)
+        checkout.vm.requestQuote(sampleAddress)
+        advanceUntilIdle()
+        checkout.dao.beforeClear = { throw IllegalStateException("Room write failed") }
+
+        checkout.vm.confirmOrder()
+        advanceUntilIdle()
+
+        val confirmed = checkout.vm.uiState.value as CheckoutUiState.OrderSuccess
+        assertTrue(confirmed.canRetryCartCleanup)
+        assertEquals(confirmed.orderResult, checkout.pending.get(checkout.owner.id)?.confirmed)
+        assertEquals(checkout.api.orders.values.single().orderId, confirmed.orderResult.orderId)
+        assertEquals(listOf(checkout.item), checkout.dao.itemsFlow.value)
+        assertEquals(1, checkout.api.orderRequestCount)
+
+        checkout.dao.beforeClear = {}
+        checkout.vm.retryCartCleanup()
+        checkout.vm.retryCartCleanup()
+        advanceUntilIdle()
+
+        assertEquals(CheckoutUiState.OrderSuccess(confirmed.orderResult), checkout.vm.uiState.value)
+        assertNull(checkout.pending.get(checkout.owner.id))
+        assertTrue(checkout.dao.itemsFlow.value.isEmpty())
+        assertEquals(1, checkout.api.orderRequestCount)
+        assertEquals(1, checkout.api.orders.size)
+    }
+
+    @Test
+    fun queuedCleanupCannotDeleteAnIdenticalCartAfterSessionSwitch() = runTest(testDispatcher) {
+        val checkout = SessionRaceCheckout()
+        checkout.dao.upsertCartItem(checkout.item)
+        checkout.vm.requestQuote(sampleAddress)
+        advanceUntilIdle()
+        val allowCleanup = CompletableDeferred<Unit>()
+        checkout.dao.beforeClear = { allowCleanup.await() }
+
+        checkout.vm.confirmOrder()
+        runCurrent()
+        assertEquals(1, checkout.api.orders.size)
+        assertEquals(CheckoutUiState.OrderSubmitting, checkout.vm.uiState.value)
+        checkout.switchUser()
+        // The next account uses even the same variant and snapshot values in the shared table.
+        checkout.dao.clearCart()
+        checkout.dao.upsertCartItem(checkout.item)
+        allowCleanup.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(sessionChanged, checkout.vm.uiState.value)
+        assertEquals(listOf(checkout.item), checkout.dao.itemsFlow.value)
+        assertEquals(checkout.api.orders.values.single().orderId, checkout.pending.get(checkout.owner.id)?.confirmed?.orderId)
+        assertEquals(1, checkout.api.orderRequestCount)
+    }
+
+    @Test
+    fun checkoutCleanupPreservesCartEditedWhileWaitingForTheDatabase() = runTest(testDispatcher) {
+        val checkout = SessionRaceCheckout()
+        checkout.dao.upsertCartItem(checkout.item)
+        checkout.vm.requestQuote(sampleAddress)
+        advanceUntilIdle()
+        val allowCleanup = CompletableDeferred<Unit>()
+        checkout.dao.beforeClear = { allowCleanup.await() }
+        checkout.vm.confirmOrder()
+        runCurrent()
+
+        val edited = checkout.item.copy(quantity = 2)
+        checkout.dao.updateCartItem(edited)
+        allowCleanup.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(checkout.vm.uiState.value is CheckoutUiState.OrderSuccess)
+        assertEquals(listOf(edited), checkout.dao.itemsFlow.value)
+        assertEquals(1, checkout.api.orderRequestCount)
+    }
+
+    private val sessionChanged = CheckoutUiState.Error(
+        message = "Your session changed during checkout. Check Order History before trying again."
+    )
 
     @Test
     fun confirmOrder_duplicateClick_isSafelyPrevented() = runTest(testDispatcher) {

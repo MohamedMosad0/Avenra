@@ -1,6 +1,6 @@
 package com.avenra.app.presentation.checkout
 
-import com.avenra.app.domain.model.CartItem
+import com.avenra.app.data.local.entity.CartEntity
 import com.avenra.app.domain.model.OrderResult
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -15,7 +15,7 @@ class PendingCheckoutOrders @Inject constructor() {
     ) {
         var submitting = false
         var uncertain = false
-        var cart: List<CartItem>? = null
+        var cart: List<CartEntity>? = null
         var confirmed: OrderResult? = null
     }
 

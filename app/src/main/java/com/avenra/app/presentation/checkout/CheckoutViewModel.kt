@@ -2,7 +2,9 @@ package com.avenra.app.presentation.checkout
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.avenra.app.data.local.session.SessionIdentity
 import com.avenra.app.data.local.session.SessionStorage
+import com.avenra.app.data.local.session.sessionIdentity
 import com.avenra.app.data.repository.CartRepository
 import com.avenra.app.data.repository.CheckoutApiException
 import com.avenra.app.data.repository.CheckoutRepository
@@ -12,6 +14,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,31 +30,28 @@ class CheckoutViewModel @Inject constructor(
     private val pendingOrders: PendingCheckoutOrders
 ) : ViewModel() {
 
+    private var displayedSession = sessionStorage.sessionIdentity()
+    private var quoteRequest = 0L
     private val _uiState = MutableStateFlow<CheckoutUiState>(
-        pendingState() ?: CheckoutUiState.AddressForm(shippingAddress = buildInitialAddress())
+        pendingState(displayedSession) ?: CheckoutUiState.AddressForm(shippingAddress = buildInitialAddress())
     )
     val uiState: StateFlow<CheckoutUiState> = _uiState.asStateFlow()
 
-    private var isSubmittingOrder = false
-
     init {
-        val userId = sessionStorage.getUserProfile()?.id
-        val entry = pendingOrders.get(userId)
-        if (userId != null && entry?.confirmed != null && !entry.submitting) {
-            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                finishConfirmedOrder(userId, entry)
-            }
+        viewModelScope.launch {
+            sessionStorage.sessionRevision.collect { updateSession() }
         }
+        retryCartCleanup()
     }
 
-    private fun pendingState(): CheckoutUiState? {
-        val entry = pendingOrders.get(sessionStorage.getUserProfile()?.id) ?: return null
-        if (entry.sessionToken != sessionStorage.getToken()) {
+    private fun pendingState(session: SessionIdentity): CheckoutUiState? {
+        val entry = pendingOrders.get(session.userId) ?: return null
+        if (entry.sessionToken != session.token) {
             return CheckoutUiState.Error(
                 message = "An earlier order could not be verified in this session. Check Order History."
             )
         }
-        entry.confirmed?.let { return CheckoutUiState.OrderSuccess(it) }
+        entry.confirmed?.let { return CheckoutUiState.OrderSuccess(it, canRetryCartCleanup = !entry.submitting) }
         return CheckoutUiState.Error(
             message = "The previous order is unconfirmed. Retry to check its result.",
             shippingAddress = entry.confirmation.shippingAddress,
@@ -59,8 +59,25 @@ class CheckoutViewModel @Inject constructor(
         )
     }
 
+    private fun updateSession(): Boolean {
+        val current = sessionStorage.sessionIdentity()
+        if (current == displayedSession) return false
+
+        displayedSession = current
+        val currentOrder = pendingState(current) as? CheckoutUiState.OrderSuccess
+        _uiState.value = currentOrder ?: CheckoutUiState.Error(
+            message = "Your session changed during checkout. Check Order History before trying again."
+        )
+        return true
+    }
+
+    private fun canPublish(session: SessionIdentity): Boolean {
+        updateSession()
+        return session == displayedSession
+    }
+
     private fun showPendingOrder(): Boolean {
-        val state = pendingState() ?: return false
+        val state = pendingState(displayedSession) ?: return false
         _uiState.value = state
         return true
     }
@@ -76,8 +93,12 @@ class CheckoutViewModel @Inject constructor(
     }
 
     fun requestQuote(address: ShippingAddress, deliveryMethod: String = "STANDARD") {
-        if (isSubmittingOrder || uiState.value == CheckoutUiState.QuoteLoading ||
-            uiState.value is CheckoutUiState.OrderSuccess || showPendingOrder()) return
+        if (updateSession()) return
+        val state = uiState.value
+        if (state == CheckoutUiState.OrderSubmitting || state == CheckoutUiState.QuoteLoading ||
+            state is CheckoutUiState.OrderSuccess ||
+            (state is CheckoutUiState.Error && state.shippingAddress == null) || showPendingOrder()
+        ) return
         if (address.fullName.isBlank() || address.phone.isBlank() || address.city.isBlank() || address.addressLine.isBlank()) {
             _uiState.value = CheckoutUiState.AddressForm(
                 shippingAddress = address,
@@ -86,63 +107,72 @@ class CheckoutViewModel @Inject constructor(
             return
         }
 
+        val session = displayedSession
+        val request = ++quoteRequest
         _uiState.value = CheckoutUiState.QuoteLoading
         viewModelScope.launch {
-            val currentCartItems = cartRepository.cartItems.first()
-            if (currentCartItems.isEmpty()) {
-                _uiState.value = CheckoutUiState.Error(
-                    message = "Your cart is empty.",
-                    shippingAddress = address
-                )
-                return@launch
-            }
-
-            val result = checkoutRepository.requestQuote(currentCartItems, address, deliveryMethod)
-            result.onSuccess { quote ->
-                _uiState.value = CheckoutUiState.QuoteSuccess(
-                    quote = quote,
-                    shippingAddress = address
-                )
-            }.onFailure { error ->
-                val msg = error.message ?: "Failed to generate quote"
-                val code = (error as? CheckoutApiException)?.code
-                _uiState.value = CheckoutUiState.Error(
-                    message = msg,
-                    isPriceChanged = code == "PRICE_CHANGED",
-                    isOutOfStock = code == "OUT_OF_STOCK",
-                    isExpired = code == "QUOTE_EXPIRED",
-                    shippingAddress = address
-                )
+            try {
+                val currentCartItems = cartRepository.cartItems.first()
+                ensureActive()
+                if (!canPublish(session) || quoteRequest != request) return@launch
+                val result = if (currentCartItems.isEmpty()) {
+                    Result.failure(IllegalStateException("Your cart is empty."))
+                } else {
+                    checkoutRepository.requestQuote(currentCartItems, address, deliveryMethod, session)
+                }
+                ensureActive()
+                if (!canPublish(session) || quoteRequest != request) return@launch
+                result.onSuccess { quote ->
+                    _uiState.value = CheckoutUiState.QuoteSuccess(quote, address)
+                }.onFailure { error ->
+                    val code = (error as? CheckoutApiException)?.code
+                    _uiState.value = CheckoutUiState.Error(
+                        message = error.message ?: "Failed to generate quote",
+                        isPriceChanged = code == "PRICE_CHANGED",
+                        isOutOfStock = code == "OUT_OF_STOCK",
+                        isExpired = code == "QUOTE_EXPIRED",
+                        shippingAddress = address
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                if (canPublish(session) && quoteRequest == request) {
+                    _uiState.value = CheckoutUiState.AddressForm(address)
+                }
+                throw cancelled
+            } catch (_: Exception) {
+                if (canPublish(session) && quoteRequest == request) {
+                    _uiState.value = CheckoutUiState.Error(
+                        message = "Unable to read your cart. Please try again.",
+                        shippingAddress = address
+                    )
+                }
             }
         }
     }
 
     fun retry() {
+        if (updateSession()) return
         val error = uiState.value as? CheckoutUiState.Error ?: return
         val confirmation = error.retryConfirmation
-        if (confirmation == null) {
-            backToAddress(error.shippingAddress)
+        // Retry from a stale screen must never start a new submission.
+        if (confirmation != null && pendingOrders.get(displayedSession.userId) != null) {
+            submitOrder(confirmation, displayedSession)
         } else {
-            // A Retry from a stale screen must never start a new submission.
-            val entry = pendingOrders.get(sessionStorage.getUserProfile()?.id)
-            if (entry != null) submitOrder(confirmation) else backToAddress(error.shippingAddress)
+            backToAddress()
         }
     }
 
     fun confirmOrder() {
+        if (updateSession()) return
         val confirmation = uiState.value as? CheckoutUiState.QuoteSuccess ?: return
-        submitOrder(confirmation)
+        submitOrder(confirmation, displayedSession)
     }
 
-    private fun submitOrder(confirmation: CheckoutUiState.QuoteSuccess) {
-        if (isSubmittingOrder) return
-        val userId = sessionStorage.getUserProfile()?.id
-        val token = sessionStorage.getToken()
+    private fun submitOrder(confirmation: CheckoutUiState.QuoteSuccess, session: SessionIdentity) {
+        val userId = session.userId
+        val token = session.token
         if (userId == null || token.isNullOrBlank()) {
-            _uiState.value = CheckoutUiState.Error(
-                message = "No active session found.",
-                shippingAddress = confirmation.shippingAddress
-            )
+            _uiState.value = CheckoutUiState.Error(message = "No active session found.")
             return
         }
         val previous = pendingOrders.get(userId)
@@ -154,27 +184,43 @@ class CheckoutViewModel @Inject constructor(
         }
         if (previous?.submitting == true) return
 
-        isSubmittingOrder = true
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val entry = previous ?: Entry(token, confirmation, UUID.randomUUID().toString()).also {
                 pendingOrders.put(userId, it)
             }
+            var requestStarted = false
             entry.submitting = true
             _uiState.value = CheckoutUiState.OrderSubmitting
             try {
-                if (entry.cart == null) entry.cart = cartRepository.cartItems.first()
-                if (!isSameSession(userId, entry)) {
-                    showPendingOrder()
-                    return@launch
+                if (entry.cart == null) {
+                    entry.cart = try {
+                        cartRepository.checkoutCartSnapshot()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (canPublish(session)) {
+                            _uiState.value = CheckoutUiState.Error(
+                                message = "Unable to read your cart. Please try again.",
+                                shippingAddress = confirmation.shippingAddress,
+                                retryConfirmation = previous?.confirmation
+                            )
+                        }
+                        return@launch
+                    }
                 }
+                ensureActive()
+                if (!canPublish(session)) return@launch
+
+                requestStarted = true
                 val result = checkoutRepository.createOrder(
                     quoteId = entry.confirmation.quote.quoteId,
                     address = entry.confirmation.shippingAddress,
-                    idempotencyKey = entry.key
+                    idempotencyKey = entry.key,
+                    session = session
                 )
                 result.onSuccess { created ->
                     entry.confirmed = created
-                    finishConfirmedOrder(userId, entry)
+                    finishConfirmedOrder(userId, entry, session)
                 }.onFailure { error ->
                     val apiError = error as? CheckoutApiException
                     val code = apiError?.code
@@ -183,12 +229,8 @@ class CheckoutViewModel @Inject constructor(
                     val quoteRejected = apiError?.invalidQuote == true
                     val invalidQuote = quoteRejected && !entry.uncertain
                     if (invalidQuote) pendingOrders.resolve(userId) else entry.uncertain = true
-                    if (!isSameSession(userId, entry)) {
-                        _uiState.value = pendingState() ?: CheckoutUiState.Error(
-                            message = "The session changed before the earlier order could be verified."
-                        )
-                        return@launch
-                    }
+                    if (!canPublish(session)) return@launch
+
                     val detail = error.message ?: "Failed to create order"
                     _uiState.value = CheckoutUiState.Error(
                         message = if (quoteRejected && !invalidQuote) {
@@ -203,42 +245,58 @@ class CheckoutViewModel @Inject constructor(
                 }
             } catch (cancelled: CancellationException) {
                 if (entry.confirmed == null) {
-                    entry.uncertain = true
-                    if (isSameSession(userId, entry)) _uiState.value = entry.confirmation
+                    if (requestStarted) entry.uncertain = true
+                    if (canPublish(session)) _uiState.value = entry.confirmation
                 }
                 throw cancelled
             } finally {
                 entry.submitting = false
-                isSubmittingOrder = false
+                if (!requestStarted && previous == null) pendingOrders.resolve(userId)
             }
         }
     }
 
-    private fun isSameSession(userId: String, entry: Entry): Boolean =
-        sessionStorage.getUserProfile()?.id == userId && sessionStorage.getToken() == entry.sessionToken
+    fun retryCartCleanup() {
+        if (updateSession()) return
+        val session = displayedSession
+        val userId = session.userId ?: return
+        val entry = pendingOrders.get(userId) ?: return
+        if (entry.sessionToken == session.token && entry.confirmed != null && !entry.submitting) {
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                finishConfirmedOrder(userId, entry, session)
+            }
+        }
+    }
 
-    private suspend fun finishConfirmedOrder(userId: String, entry: Entry) {
+    private suspend fun finishConfirmedOrder(userId: String, entry: Entry, session: SessionIdentity) {
         val order = requireNotNull(entry.confirmed)
         entry.submitting = true
+        var cleanupFailed = false
         try {
-            if (isSameSession(userId, entry)) {
-                // A cart edited while Checkout was closed belongs to a later purchase.
-                if (cartRepository.cartItems.first() == entry.cart && isSameSession(userId, entry)) {
-                    cartRepository.clearCart()
-                }
-                if (isSameSession(userId, entry)) pendingOrders.resolve(userId)
+            if (canPublish(session)) {
+                entry.cart?.let { cartRepository.clearPurchasedCart(it, sessionStorage, session) }
+                if (canPublish(session)) pendingOrders.resolve(userId)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            cleanupFailed = true
         } finally {
             entry.submitting = false
-            if (isSameSession(userId, entry)) _uiState.value = CheckoutUiState.OrderSuccess(order)
+            if (canPublish(session)) {
+                _uiState.value = CheckoutUiState.OrderSuccess(order, canRetryCartCleanup = cleanupFailed)
+            }
         }
     }
 
-    fun backToAddress(address: ShippingAddress? = null) {
-        if (isSubmittingOrder || uiState.value is CheckoutUiState.OrderSuccess || showPendingOrder()) return
-        val currentAddress = address ?: (uiState.value as? CheckoutUiState.QuoteSuccess)?.shippingAddress
+    fun backToAddress() {
+        if (updateSession() || uiState.value == CheckoutUiState.OrderSubmitting ||
+            uiState.value is CheckoutUiState.OrderSuccess || showPendingOrder()
+        ) return
+        val currentAddress = (uiState.value as? CheckoutUiState.QuoteSuccess)?.shippingAddress
             ?: (uiState.value as? CheckoutUiState.Error)?.shippingAddress
             ?: buildInitialAddress()
+        quoteRequest++
         _uiState.value = CheckoutUiState.AddressForm(shippingAddress = currentAddress)
     }
 }

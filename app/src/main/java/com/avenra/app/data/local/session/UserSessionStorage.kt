@@ -19,7 +19,12 @@ class UserSessionStorage(
     private val _isLoggedIn = MutableStateFlow(hasValidSession())
     override val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
+    private val _sessionRevision = MutableStateFlow(0L)
+    override val sessionRevision: StateFlow<Long> = _sessionRevision.asStateFlow()
+
+    @Synchronized
     override fun saveSession(user: UserProfile, token: String) {
+        val sessionChanged = getUserProfile()?.id != user.id || getToken() != token
         prefs.edit()
             .putString(KEY_TOKEN, token)
             .putString(KEY_USER_ID, user.id)
@@ -32,9 +37,12 @@ class UserSessionStorage(
         val loggedInUser = user.copy(isLoggedIn = true)
         _currentUser.value = loggedInUser
         _isLoggedIn.value = true
+        if (sessionChanged) _sessionRevision.value++
     }
 
+    @Synchronized
     override fun clearSession() {
+        val sessionChanged = getUserProfile() != null || getToken() != null
         prefs.edit()
             .remove(KEY_TOKEN)
             .remove(KEY_USER_ID)
@@ -46,6 +54,7 @@ class UserSessionStorage(
 
         _currentUser.value = null
         _isLoggedIn.value = false
+        if (sessionChanged) _sessionRevision.value++
     }
 
     override fun getToken(): String? {

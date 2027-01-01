@@ -44,7 +44,6 @@ class AccountViewModel @Inject constructor(
     fun signOut() {
         viewModelScope.launch {
             authRepository.signOut()
-            _uiState.value = AccountUiState.Unauthenticated
         }
     }
 }

@@ -10,6 +10,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -47,6 +48,7 @@ class SignInViewModel @Inject constructor(
 
     fun signIn() {
         val currentState = _uiState.value
+        if (currentState.isLoading) return
         val email = currentState.email.trim()
         val password = currentState.password
 
@@ -91,27 +93,29 @@ class SignInViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            authRepository.signIn(email, password).collect { result ->
-                when (result) {
-                    is NetworkResult.Success -> {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                isSuccess = true,
-                                generalError = null
-                            )
+            authRepository.signIn(email, password)
+                .onCompletion { _uiState.update { it.copy(isLoading = false) } }
+                .collect { result ->
+                    when (result) {
+                        is NetworkResult.Success -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    isSuccess = true,
+                                    generalError = null
+                                )
+                            }
                         }
-                    }
-                    is NetworkResult.Error -> {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                generalError = result.error.toDisplayMessage()
-                            )
+                        is NetworkResult.Error -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    generalError = result.error.toDisplayMessage()
+                                )
+                            }
                         }
                     }
                 }
-            }
         }
     }
 

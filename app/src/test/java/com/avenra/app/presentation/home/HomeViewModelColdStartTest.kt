@@ -495,6 +495,8 @@ class HomeViewModelColdStartTest {
         override suspend fun deleteCartItem(item: CartEntity) = Unit
         override suspend fun deleteCartItemById(id: String) = Unit
         override suspend fun clearCart() = Unit
+        override suspend fun readCheckoutCart(): List<CartEntity> = emptyList()
+        override fun deleteCheckoutCart() = Unit
     }
 
     private class NoOpWishlistDao : WishlistDao {

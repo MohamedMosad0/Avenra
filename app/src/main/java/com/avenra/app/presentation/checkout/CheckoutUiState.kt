@@ -21,7 +21,8 @@ sealed interface CheckoutUiState {
     data object OrderSubmitting : CheckoutUiState
 
     data class OrderSuccess(
-        val orderResult: OrderResult
+        val orderResult: OrderResult,
+        val canRetryCartCleanup: Boolean = false
     ) : CheckoutUiState
 
     data class Error(

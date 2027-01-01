@@ -2,10 +2,15 @@ package com.avenra.app.data.repository
 
 import com.avenra.app.data.local.dao.CartDao
 import com.avenra.app.data.local.entity.CartEntity
+import com.avenra.app.data.local.session.SessionIdentity
+import com.avenra.app.data.local.session.SessionStorage
+import com.avenra.app.data.local.session.ifCurrentSession
 import com.avenra.app.domain.model.CartItem
 import com.avenra.app.domain.model.Product
 import com.avenra.app.domain.model.WishlistItem
 import javax.inject.Inject
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -101,6 +106,23 @@ class CartRepository @Inject constructor(
 
     suspend fun removeItem(cartItemId: String) {
         cartDao.deleteCartItemById(cartItemId)
+    }
+
+    internal suspend fun checkoutCartSnapshot(): List<CartEntity> = cartDao.readCheckoutCart()
+
+    internal suspend fun clearPurchasedCart(
+        expected: List<CartEntity>,
+        sessionStorage: SessionStorage,
+        session: SessionIdentity
+    ) {
+        val context = currentCoroutineContext()
+        cartDao.clearCheckoutCart(expected) { delete ->
+            // Room holds the cart transaction here. Session changes cannot interleave with DELETE.
+            sessionStorage.ifCurrentSession(session) {
+                context.ensureActive()
+                delete()
+            }
+        }
     }
 
     suspend fun clearCart() {
