@@ -6,7 +6,7 @@ Avenra is an Android e-commerce application built with Kotlin and Jetpack Compos
 
 Download and install the latest available Android release:
 
-[**Download Avenra v1.0.2 (APK)**](https://github.com/MohamedMosad0/Avenra/releases/download/v1.0.2/app-release.apk)
+[**Download the latest Avenra APK**](https://github.com/MohamedMosad0/Avenra/releases/latest/download/app-release.apk)
 
 For release notes and previous versions, visit the [GitHub Releases](https://github.com/MohamedMosad0/Avenra/releases) page.
 
@@ -30,6 +30,7 @@ For release notes and previous versions, visit the [GitHub Releases](https://git
 - Kotlin Coroutines and Flow / StateFlow
 - Navigation Compose
 - Retrofit, OkHttp, and Gson
+- Hilt
 - Room
 - EncryptedSharedPreferences (session storage)
 - Coil
@@ -46,11 +47,11 @@ For release notes and previous versions, visit the [GitHub Releases](https://git
 - GitHub Actions
 - JUnit and kotlinx-coroutines-test (Android unit tests)
 
-> Dependency injection is not currently implemented with Hilt; repositories and ViewModel factories are constructed directly in the current codebase.
-
 ## Architecture
 
 The Android client follows a feature-oriented MVVM structure. UI screens observe immutable UI state exposed by ViewModels. ViewModels coordinate operations through repositories, which isolate remote API and local database access.
+
+Hilt supplies ViewModels and repositories and shares the Retrofit client, Room database, and encrypted session storage across the app.
 
 ```text
 Jetpack Compose Screen
@@ -86,7 +87,7 @@ This is a pragmatic MVVM implementation with domain models and repository bounda
 1. **Process start:** `MainActivity` sets the Compose content and launches the root navigation host.
 2. **Initial destination:** The navigation graph starts at Home.
 3. **Session restoration:** The session storage loads the previously saved user profile and token from encrypted shared preferences.
-4. **Session validation:** The root navigation host triggers an asynchronous profile request to validate the saved authentication session. The initial UI is not blocked while this request runs.
+4. **Session validation:** `MainActivity` launches an asynchronous profile request to validate the saved authentication session alongside the initial UI.
 5. **Local data:** Cart and wishlist records are persisted locally in Room and can be observed as Flows.
 6. **Remote data:** Catalog, account, checkout, and order operations communicate with the REST API through repositories.
 7. **Sign-out / invalidation:** Session credentials and the locally cached user profile are cleared when the session is ended or invalidated.
@@ -101,12 +102,18 @@ The backend is authoritative for product prices, discounts, delivery fees, quote
 - The backend recalculates the order and validates current stock and prices.
 - Quotes expire after 15 minutes.
 - The app submits the confirmed quote to create the order.
-- Order creation uses an `Idempotency-Key` to protect against duplicate submissions during retries.
+- Order creation uses an `Idempotency-Key`. If confirmation is uncertain, the same app process keeps the original quote and key available for an explicit retry in the same session.
 - The backend persists order state and handles stock reservation/reconciliation.
 
 Delivery options currently include Standard (50 EGP) and Express (100 EGP).
 
-**Payment is simulated only.** The project does not integrate a real payment gateway or process real card payments. The available payment flows are demonstrations.
+**Payment is simulated only.** The app uses a demonstration cash-on-delivery flow.
+
+## MVP Limitations
+
+- The hosted backend can sleep when idle. When Home detects that the backend is starting, it waits for readiness for up to 90 seconds, then tries loading the catalog again if the server is ready. A generic network timeout can still surface as a connection error.
+- Pending checkout state is kept in memory. Closing the app process can discard the original quote and idempotency key. Check Order History before resubmitting after an interrupted checkout.
+- Backend account and order data use JSON files. Data durability depends on the host retaining those files. The backend prunes completed order records after 30 days and caps the retained history at 10,000 orders across accounts.
 
 ## Backend
 
@@ -135,7 +142,7 @@ Build a debug APK:
 ./gradlew assembleDebug
 ```
 
-On Windows PowerShell, use `.gradlew.bat` instead of `./gradlew`.
+On Windows PowerShell, use `.\gradlew.bat` instead of `./gradlew`. Debug builds use the production HTTPS API by default. Set `AVENRA_DEBUG_BASE_URL` to use a local backend.
 
 ### Backend
 
@@ -153,11 +160,9 @@ On Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
 
 ### Continuous Integration & Releases
 
-The current GitHub Actions workflow runs Android debug unit tests and assembles a debug APK on pushes to `main` and pull requests targeting `main`. Version tags matching `v*.*.*` additionally trigger the signed release APK build and GitHub Release upload after the Android build job succeeds.
+GitHub Actions runs Android unit tests, builds a debug APK, and runs backend tests on `main` and its pull requests. The release integration branch and owner-dispatched builds on `main` also build a signed release APK after the test jobs pass. CI checks the APK's application ID, version, signature, and signing certificate fingerprint before uploading the artifact. A GitHub Release can then attach that verified APK.
 
-Backend tests are available through `npm test`; they are not currently run by this GitHub Actions workflow.
-
-- [Latest GitHub Release](https://github.com/MohamedMosad0/Avenra/releases/tag/v1.0.2)
+- [Latest GitHub Release](https://github.com/MohamedMosad0/Avenra/releases/latest)
 - [GitHub Actions](https://github.com/MohamedMosad0/Avenra/actions)
 
 ## Screenshots

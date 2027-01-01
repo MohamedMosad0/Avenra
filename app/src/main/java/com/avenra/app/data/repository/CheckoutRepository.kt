@@ -1,14 +1,14 @@
 package com.avenra.app.data.repository
 
-import android.content.Context
 import com.avenra.app.data.remote.api.ApiService
-import com.avenra.app.data.remote.api.NetworkModule
 import com.avenra.app.data.remote.dto.CheckoutQuoteItemRequestDto
 import com.avenra.app.data.remote.dto.CheckoutQuoteRequestDto
 import com.avenra.app.data.remote.dto.CreateOrderRequestDto
 import com.avenra.app.data.remote.dto.ShippingAddressDto
+import com.avenra.app.data.local.session.SessionIdentity
 import com.avenra.app.data.local.session.SessionStorage
-import com.avenra.app.data.local.session.UserSessionStorage
+import com.avenra.app.data.local.session.sessionIdentity
+import com.avenra.app.data.local.session.ifCurrentSession
 import com.avenra.app.domain.model.CartItem
 import com.avenra.app.domain.model.CheckoutQuote
 import com.avenra.app.domain.model.OrderResult
@@ -16,21 +16,30 @@ import com.avenra.app.domain.model.QuoteItemSnapshot
 import com.avenra.app.domain.model.ShippingAddress
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import retrofit2.HttpException
 import java.util.UUID
 
-class CheckoutRepository(
-    private val apiService: ApiService = NetworkModule.apiService,
-    private val sessionStorage: SessionStorage
-) {
-    private val gson = Gson()
+internal class CheckoutApiException(val code: String, detail: String) :
+    Exception(if (code.isEmpty()) detail else "$code: $detail") {
+    // The backend uses the general validation code when a quote no longer exists.
+    val invalidQuote = code in setOf("QUOTE_EXPIRED", "PRICE_CHANGED", "OUT_OF_STOCK") ||
+        (code == "VALIDATION_ERROR" && detail == "Invalid or unknown Quote ID.")
+}
 
-    suspend fun requestQuote(
+class CheckoutRepository @Inject constructor(
+    private val apiService: ApiService,
+    private val sessionStorage: SessionStorage,
+    private val gson: Gson
+) {
+    internal suspend fun requestQuote(
         cartItems: List<CartItem>,
         address: ShippingAddress,
-        deliveryMethod: String = "STANDARD"
+        deliveryMethod: String = "STANDARD",
+        session: SessionIdentity = sessionStorage.sessionIdentity()
     ): Result<CheckoutQuote> {
-        val token = sessionStorage.getToken()
+        val token = session.token
             ?: return Result.failure(Exception("No active session found."))
         return try {
             val itemDtos = cartItems.map {
@@ -69,21 +78,23 @@ class CheckoutRepository(
             Result.success(domainQuote)
         } catch (e: HttpException) {
             if (e.code() == 401) {
-                sessionStorage.clearSession()
+                sessionStorage.ifCurrentSession(session, sessionStorage::clearSession)
             }
-            val errorMsg = parseErrorMessage(e)
-            Result.failure(Exception(errorMsg))
+            Result.failure(parseHttpError(e))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    suspend fun createOrder(
+    internal suspend fun createOrder(
         quoteId: String,
         address: ShippingAddress,
-        idempotencyKey: String = UUID.randomUUID().toString()
+        idempotencyKey: String = UUID.randomUUID().toString(),
+        session: SessionIdentity = sessionStorage.sessionIdentity()
     ): Result<OrderResult> {
-        val token = sessionStorage.getToken()
+        val token = session.token
             ?: return Result.failure(Exception("No active session found."))
         return try {
             val addressDto = address.toDto()
@@ -111,10 +122,11 @@ class CheckoutRepository(
             Result.success(result)
         } catch (e: HttpException) {
             if (e.code() == 401) {
-                sessionStorage.clearSession()
+                sessionStorage.ifCurrentSession(session, sessionStorage::clearSession)
             }
-            val errorMsg = parseErrorMessage(e)
-            Result.failure(Exception(errorMsg))
+            Result.failure(parseHttpError(e))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -129,32 +141,21 @@ class CheckoutRepository(
         )
     }
 
-    private fun parseErrorMessage(e: HttpException): String {
+    private fun parseHttpError(e: HttpException): Exception {
         return try {
             val errorBody = e.response()?.errorBody()?.string()
             if (!errorBody.isNullOrEmpty()) {
                 val json = gson.fromJson(errorBody, JsonObject::class.java)
                 val code = json.get("code")?.asString ?: ""
                 val message = json.get("message")?.asString ?: "Checkout failed"
-                if (code.isNotEmpty()) "$code: $message" else message
+                CheckoutApiException(code, message)
             } else {
-                "HTTP ${e.code()}: ${e.message()}"
+                Exception("HTTP ${e.code()}: ${e.message()}")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            "HTTP ${e.code()}: ${e.message()}"
-        }
-    }
-
-    companion object {
-        @Volatile
-        private var INSTANCE: CheckoutRepository? = null
-
-        fun getInstance(context: Context): CheckoutRepository {
-            return INSTANCE ?: synchronized(this) {
-                val repository = CheckoutRepository(sessionStorage = UserSessionStorage.getInstance(context))
-                INSTANCE = repository
-                repository
-            }
+            Exception("HTTP ${e.code()}: ${e.message()}")
         }
     }
 }

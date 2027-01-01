@@ -1,10 +1,11 @@
 package com.avenra.app.data.repository
 
-import android.content.Context
 import com.avenra.app.data.local.session.SessionStorage
-import com.avenra.app.data.local.session.UserSessionStorage
+import com.avenra.app.data.local.session.ifCurrentSession
+import com.avenra.app.data.local.session.sessionIdentity
 import com.avenra.app.data.remote.api.ApiService
-import com.avenra.app.data.remote.api.NetworkModule
+import com.avenra.app.data.remote.api.BackendWarmingException
+import com.avenra.app.data.remote.dto.AuthResponseDto
 import com.avenra.app.data.remote.dto.SignInRequestDto
 import com.avenra.app.data.remote.dto.SignUpRequestDto
 import com.avenra.app.domain.model.DataError
@@ -12,18 +13,21 @@ import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.domain.model.UserProfile
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
 import retrofit2.HttpException
 import java.io.IOException
 
-class AuthRepository(
-    private val apiService: ApiService = NetworkModule.apiService,
-    private val sessionStorage: SessionStorage
+class AuthRepository @Inject constructor(
+    private val apiService: ApiService,
+    private val sessionStorage: SessionStorage,
+    private val gson: Gson
 ) {
-    private val gson = Gson()
-
     val currentUser: StateFlow<UserProfile?> = sessionStorage.currentUser
     val isLoggedIn: StateFlow<Boolean> = sessionStorage.isLoggedIn
 
@@ -33,90 +37,97 @@ class AuthRepository(
         password: String,
         mobileNumber: String?,
         address: String?
-    ): Flow<NetworkResult<UserProfile>> = flow {
-        try {
-            val request = SignUpRequestDto(
+    ): Flow<NetworkResult<UserProfile>> = authenticate {
+        apiService.signUp(
+            SignUpRequestDto(
                 fullName = fullName.trim(),
                 email = email.trim(),
                 password = password,
                 mobileNumber = mobileNumber?.trim(),
                 address = address?.trim()
             )
-            val response = apiService.signUp(request)
-            val userProfile = response.user.toUserProfile(isLoggedIn = true)
-            sessionStorage.saveSession(userProfile, response.token)
-            emit(NetworkResult.Success(userProfile))
-        } catch (e: HttpException) {
-            emit(NetworkResult.Error(parseHttpError(e), e))
-        } catch (e: IOException) {
-            emit(NetworkResult.Error(DataError.Network, e))
-        } catch (e: Exception) {
-            emit(NetworkResult.Error(DataError.Unknown(e.message), e))
-        }
+        )
     }
 
-    fun signIn(
-        email: String,
-        password: String
-    ): Flow<NetworkResult<UserProfile>> = flow {
-        try {
-            val request = SignInRequestDto(
-                email = email.trim(),
-                password = password
-            )
-            val response = apiService.signIn(request)
-            val userProfile = response.user.toUserProfile(isLoggedIn = true)
-            sessionStorage.saveSession(userProfile, response.token)
-            emit(NetworkResult.Success(userProfile))
-        } catch (e: HttpException) {
-            emit(NetworkResult.Error(parseHttpError(e), e))
-        } catch (e: IOException) {
-            emit(NetworkResult.Error(DataError.Network, e))
+    fun signIn(email: String, password: String): Flow<NetworkResult<UserProfile>> = authenticate {
+        apiService.signIn(SignInRequestDto(email = email.trim(), password = password))
+    }
+
+    private fun authenticate(request: suspend () -> AuthResponseDto): Flow<NetworkResult<UserProfile>> = flow {
+        val session = sessionStorage.sessionIdentity()
+        val result = try {
+            val response = request()
+            currentCoroutineContext().ensureActive()
+            val profile = response.user.toUserProfile(isLoggedIn = true)
+            if (!sessionStorage.ifCurrentSession(session) { sessionStorage.saveSession(profile, response.token) }) {
+                return@flow
+            }
+            NetworkResult.Success(profile)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            emit(NetworkResult.Error(DataError.Unknown(e.message), e))
+            if (sessionStorage.sessionIdentity() != session) return@flow
+            authError(e)
         }
+        emit(result)
     }
 
     fun fetchCurrentProfile(): Flow<NetworkResult<UserProfile>> = flow {
-        val token = sessionStorage.getToken()
+        val session = sessionStorage.sessionIdentity()
+        val token = session.token
         if (token.isNullOrBlank()) {
             emit(NetworkResult.Error(DataError.Unauthorized))
             return@flow
         }
 
-        try {
+        val result = try {
             val response = apiService.getProfile("Bearer $token")
-            val userProfile = response.user.toUserProfile(isLoggedIn = true)
-            sessionStorage.saveSession(userProfile, token)
-            emit(NetworkResult.Success(userProfile))
-        } catch (e: HttpException) {
-            if (e.code() == 401) {
-                sessionStorage.clearSession()
+            currentCoroutineContext().ensureActive()
+            val profile = response.user.toUserProfile(isLoggedIn = true)
+            if (!sessionStorage.ifCurrentSession(session) { sessionStorage.saveSession(profile, token) }) {
+                return@flow
             }
-            emit(NetworkResult.Error(parseHttpError(e), e))
-        } catch (e: IOException) {
-            val cached = sessionStorage.getUserProfile()
-            if (cached != null) {
-                emit(NetworkResult.Success(cached))
-            } else {
-                emit(NetworkResult.Error(DataError.Network, e))
-            }
+            NetworkResult.Success(profile)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            emit(NetworkResult.Error(DataError.Unknown(e.message), e))
+            synchronized(sessionStorage) {
+                if (sessionStorage.sessionIdentity() != session) return@flow
+                if (e is HttpException && e.code() == 401) {
+                    sessionStorage.clearSession()
+                }
+                val cached = if (e is IOException && e !is BackendWarmingException) {
+                    sessionStorage.getUserProfile()
+                } else null
+                if (cached == null) authError(e) else NetworkResult.Success(cached)
+            }
         }
+        emit(result)
     }
 
     suspend fun signOut() {
-        val token = sessionStorage.getToken()
+        val session = sessionStorage.sessionIdentity()
         try {
-            if (!token.isNullOrBlank()) {
-                apiService.revokeSession("Bearer $token")
+            if (!session.token.isNullOrBlank()) {
+                apiService.revokeSession("Bearer ${session.token}")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            // Local sign-out must complete even when the backend is unreachable.
+            // The original session is cleared locally even if remote revocation fails.
         } finally {
-            sessionStorage.clearSession()
+            sessionStorage.ifCurrentSession(session, sessionStorage::clearSession)
         }
+    }
+
+    private fun authError(exception: Exception): NetworkResult.Error {
+        val error = when (exception) {
+            is HttpException -> parseHttpError(exception)
+            is BackendWarmingException -> DataError.Warming
+            is IOException -> DataError.Network
+            else -> DataError.Unknown(exception.message)
+        }
+        return NetworkResult.Error(error, exception)
     }
 
     private fun parseHttpError(exception: HttpException): DataError.Server {
@@ -132,23 +143,6 @@ class AuthRepository(
             }
         } catch (_: Exception) {
             DataError.Server(statusCode = exception.code())
-        }
-    }
-
-    companion object {
-        @Volatile
-        private var INSTANCE: AuthRepository? = null
-
-        fun getInstance(context: Context): AuthRepository {
-            return INSTANCE ?: synchronized(this) {
-                val sessionStorage = UserSessionStorage.getInstance(context)
-                val instance = AuthRepository(
-                    apiService = NetworkModule.apiService,
-                    sessionStorage = sessionStorage
-                )
-                INSTANCE = instance
-                instance
-            }
         }
     }
 }

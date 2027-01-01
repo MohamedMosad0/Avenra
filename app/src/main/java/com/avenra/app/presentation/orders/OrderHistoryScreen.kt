@@ -20,9 +20,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.avenra.app.domain.model.OrderHistoryItem
 import com.avenra.app.ui.components.CardContainer
 import com.avenra.app.ui.components.EmptyState
@@ -41,7 +40,7 @@ import java.util.Locale
 @Composable
 fun OrderHistoryScreen(
     onBackClick: () -> Unit,
-    viewModel: OrderHistoryViewModel = viewModel(factory = OrderHistoryViewModel.Factory(LocalContext.current))
+    viewModel: OrderHistoryViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     Scaffold(topBar = { ScreenTopAppBar(title = "Order History", onBackClick = onBackClick) }) { padding ->

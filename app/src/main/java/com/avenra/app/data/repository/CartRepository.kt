@@ -1,16 +1,20 @@
 package com.avenra.app.data.repository
 
-import android.content.Context
 import com.avenra.app.data.local.dao.CartDao
-import com.avenra.app.data.local.db.AppDatabase
 import com.avenra.app.data.local.entity.CartEntity
+import com.avenra.app.data.local.session.SessionIdentity
+import com.avenra.app.data.local.session.SessionStorage
+import com.avenra.app.data.local.session.ifCurrentSession
 import com.avenra.app.domain.model.CartItem
 import com.avenra.app.domain.model.Product
 import com.avenra.app.domain.model.WishlistItem
+import javax.inject.Inject
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-class CartRepository(
+class CartRepository @Inject constructor(
     private val cartDao: CartDao
 ) {
     val cartItems: Flow<List<CartItem>> = cartDao.observeCartItems().map { entities ->
@@ -104,22 +108,25 @@ class CartRepository(
         cartDao.deleteCartItemById(cartItemId)
     }
 
-    suspend fun clearCart() {
-        cartDao.clearCart()
-    }
+    internal suspend fun checkoutCartSnapshot(): List<CartEntity> = cartDao.readCheckoutCart()
 
-    companion object {
-        @Volatile
-        private var INSTANCE: CartRepository? = null
-
-        fun getInstance(context: Context): CartRepository {
-            return INSTANCE ?: synchronized(this) {
-                val db = AppDatabase.getInstance(context)
-                val repository = CartRepository(db.cartDao())
-                INSTANCE = repository
-                repository
+    internal suspend fun clearPurchasedCart(
+        expected: List<CartEntity>,
+        sessionStorage: SessionStorage,
+        session: SessionIdentity
+    ) {
+        val context = currentCoroutineContext()
+        cartDao.clearCheckoutCart(expected) { delete ->
+            // Room holds the cart transaction here. Session changes cannot interleave with DELETE.
+            sessionStorage.ifCurrentSession(session) {
+                context.ensureActive()
+                delete()
             }
         }
+    }
+
+    suspend fun clearCart() {
+        cartDao.clearCart()
     }
 }
 

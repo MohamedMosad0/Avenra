@@ -1,8 +1,7 @@
 package com.avenra.app.presentation.products.details
 
-import android.content.Context
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.avenra.app.data.repository.CartRepository
 import com.avenra.app.data.repository.ProductRepository
@@ -10,18 +9,23 @@ import com.avenra.app.data.repository.WishlistRepository
 import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.domain.model.Product
 import com.avenra.app.presentation.util.toDisplayMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-class ProductDetailsViewModel(
-    private val productId: String,
+@HiltViewModel
+class ProductDetailsViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
     private val repository: ProductRepository,
     private val cartRepository: CartRepository,
     private val wishlistRepository: WishlistRepository
 ) : ViewModel() {
+
+    private val productId = savedStateHandle.get<String>("productId").orEmpty()
 
     private val _uiState = MutableStateFlow<ProductDetailsUiState>(ProductDetailsUiState.Loading)
     val uiState: StateFlow<ProductDetailsUiState> = _uiState.asStateFlow()
@@ -77,22 +81,5 @@ class ProductDetailsViewModel(
 
     fun retry() {
         loadProductDetails()
-    }
-
-    class Factory(
-        context: Context,
-        private val productId: String
-    ) : ViewModelProvider.Factory {
-        private val appContext = context.applicationContext
-
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return ProductDetailsViewModel(
-                productId = productId,
-                repository = ProductRepository(),
-                cartRepository = CartRepository.getInstance(appContext),
-                wishlistRepository = WishlistRepository.getInstance(appContext)
-            ) as T
-        }
     }
 }

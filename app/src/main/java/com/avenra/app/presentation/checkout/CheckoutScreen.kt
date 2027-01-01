@@ -1,6 +1,5 @@
 package com.avenra.app.presentation.checkout
 
-import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +35,7 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,13 +44,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.avenra.app.domain.model.CheckoutQuote
 import com.avenra.app.domain.model.OrderResult
 import com.avenra.app.domain.model.ShippingAddress
@@ -72,11 +71,7 @@ fun CheckoutScreen(
     onOrderSuccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val application = context.applicationContext as Application
-    val viewModel: CheckoutViewModel = viewModel(
-        factory = CheckoutViewModel.provideFactory(application)
-    )
+    val viewModel: CheckoutViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsState()
 
     Scaffold(
@@ -115,7 +110,7 @@ fun CheckoutScreen(
                         quote = state.quote,
                         address = state.shippingAddress,
                         onConfirmOrder = { viewModel.confirmOrder() },
-                        onChangeAddress = { viewModel.backToAddress(state.shippingAddress) },
+                        onChangeAddress = viewModel::backToAddress,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -130,6 +125,7 @@ fun CheckoutScreen(
                 is CheckoutUiState.OrderSuccess -> {
                     OrderSuccessContent(
                         orderResult = state.orderResult,
+                        onRetryCartCleanup = if (state.canRetryCartCleanup) viewModel::retryCartCleanup else null,
                         onContinueShopping = onOrderSuccess,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -139,7 +135,7 @@ fun CheckoutScreen(
                     ErrorState(
                         title = "Checkout Error",
                         message = state.message,
-                        onRetry = { viewModel.backToAddress(state.shippingAddress) },
+                        onRetry = viewModel::retry,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -529,6 +525,7 @@ private fun QuoteSummaryContent(
 @Composable
 private fun OrderSuccessContent(
     orderResult: OrderResult,
+    onRetryCartCleanup: (() -> Unit)?,
     onContinueShopping: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -577,6 +574,12 @@ private fun OrderSuccessContent(
             color = TextSecondary,
             modifier = Modifier.padding(horizontal = Spacing.medium)
         )
+
+        if (onRetryCartCleanup != null) {
+            TextButton(onClick = onRetryCartCleanup) {
+                Text("Retry clearing cart")
+            }
+        }
 
         Spacer(modifier = Modifier.height(Spacing.xLarge))
 

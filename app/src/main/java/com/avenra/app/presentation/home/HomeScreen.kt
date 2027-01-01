@@ -39,11 +39,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.avenra.app.R
 import com.avenra.app.domain.model.HomeData
 import com.avenra.app.domain.model.Product
@@ -60,7 +59,11 @@ import com.avenra.app.ui.theme.WhiteColor
 
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,7 +73,7 @@ fun HomeScreen(
     onProductClick: (String) -> Unit = {},
     onSearchSubmit: (String) -> Unit = {},
     onCartClick: (() -> Unit)? = null,
-    viewModel: HomeViewModel = viewModel(factory = HomeViewModel.Factory(LocalContext.current))
+    viewModel: HomeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val cartBadgeCount by viewModel.cartCount.collectAsState(initial = 0)
@@ -119,6 +122,29 @@ fun HomeScreen(
                 is HomeUiState.Loading -> {
                     LoadingState(
                         message = "Loading catalog...",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                is HomeUiState.WakingUp -> {
+                    if (state.timedOut) {
+                        ErrorState(
+                            title = "Server Is Still Starting",
+                            message = "The server took too long to wake up. Please try again.",
+                            onRetry = { viewModel.retry() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        LoadingState(
+                            message = "Waking up the server...",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+                HomeUiState.StillStarting -> {
+                    ErrorState(
+                        title = "Server Is Still Starting",
+                        message = "The catalog isn't available yet. Please try again.",
+                        onRetry = { viewModel.retry() },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -172,13 +198,22 @@ private fun HomeContent(
     ) {
         // Search Input
         item {
+            val layoutDirection = LocalLayoutDirection.current
+            val searchTextAlign = if (layoutDirection == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    textAlign = searchTextAlign,
+                    textDirection = TextDirection.ContentOrLtr
+                ),
                 placeholder = {
                     Text(
                         text = "what do you search for?",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            textAlign = searchTextAlign,
+                            textDirection = TextDirection.ContentOrLtr
+                        ),
                         color = TextSecondary
                     )
                 },

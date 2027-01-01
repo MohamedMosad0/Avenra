@@ -1,15 +1,17 @@
 package com.avenra.app.data.repository
 
 import com.avenra.app.data.remote.api.ApiService
-import com.avenra.app.data.remote.api.NetworkModule
+import com.avenra.app.data.remote.api.BackendWarmingException
 import com.avenra.app.domain.model.DataError
 import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.domain.model.Product
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import retrofit2.HttpException
 import java.io.IOException
 
-class ProductRepository(
-    private val apiService: ApiService = NetworkModule.apiService
+class ProductRepository @Inject constructor(
+    private val apiService: ApiService
 ) {
     suspend fun getProducts(
         categoryId: String? = null,
@@ -19,6 +21,10 @@ class ProductRepository(
             val responseDto = apiService.getProducts(categoryId = categoryId, query = query)
             val products = responseDto.products.map { it.toDomain() }
             NetworkResult.Success(products)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: BackendWarmingException) {
+            NetworkResult.Error(DataError.Warming, e)
         } catch (e: IOException) {
             NetworkResult.Error(DataError.Network, e)
         } catch (e: HttpException) {
@@ -32,6 +38,10 @@ class ProductRepository(
         return try {
             val responseDto = apiService.getProductById(productId)
             NetworkResult.Success(responseDto.product.toDomain())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: BackendWarmingException) {
+            NetworkResult.Error(DataError.Warming, e)
         } catch (e: IOException) {
             NetworkResult.Error(DataError.Network, e)
         } catch (e: HttpException) {

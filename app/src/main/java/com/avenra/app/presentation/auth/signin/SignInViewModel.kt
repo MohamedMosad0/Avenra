@@ -1,19 +1,21 @@
 package com.avenra.app.presentation.auth.signin
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.avenra.app.data.repository.AuthRepository
 import com.avenra.app.domain.model.NetworkResult
 import com.avenra.app.presentation.util.toDisplayMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class SignInViewModel(
+@HiltViewModel
+class SignInViewModel @Inject constructor(
     private val authRepository: AuthRepository
 ) : ViewModel() {
 
@@ -46,6 +48,7 @@ class SignInViewModel(
 
     fun signIn() {
         val currentState = _uiState.value
+        if (currentState.isLoading) return
         val email = currentState.email.trim()
         val password = currentState.password
 
@@ -90,39 +93,33 @@ class SignInViewModel(
         }
 
         viewModelScope.launch {
-            authRepository.signIn(email, password).collect { result ->
-                when (result) {
-                    is NetworkResult.Success -> {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                isSuccess = true,
-                                generalError = null
-                            )
+            authRepository.signIn(email, password)
+                .onCompletion { _uiState.update { it.copy(isLoading = false) } }
+                .collect { result ->
+                    when (result) {
+                        is NetworkResult.Success -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    isSuccess = true,
+                                    generalError = null
+                                )
+                            }
                         }
-                    }
-                    is NetworkResult.Error -> {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                generalError = result.error.toDisplayMessage()
-                            )
+                        is NetworkResult.Error -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    generalError = result.error.toDisplayMessage()
+                                )
+                            }
                         }
                     }
                 }
-            }
         }
     }
 
     companion object {
         private val EMAIL_REGEX = "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$".toRegex()
-
-        fun provideFactory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                val repo = AuthRepository.getInstance(context)
-                return SignInViewModel(repo) as T
-            }
-        }
     }
 }
