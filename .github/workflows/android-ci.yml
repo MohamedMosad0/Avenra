@@ -105,18 +105,41 @@ jobs:
             exit 1
           fi
 
-          certificate_output="$("$build_tools/apksigner" verify --verbose --print-certs "$APK_PATH")"
-          mapfile -t fingerprints < <(awk '
-            tolower($0) ~ /^signer #[0-9]+ certificate sha-256 digest:/ {
-              sub(/^[^:]*:[[:space:]]*/, "")
-              gsub(/[:[:space:]]/, "")
-              print toupper($0)
-            }' <<< "$certificate_output")
-          if [[ "${#fingerprints[@]}" != 1 || "${fingerprints[0]:-}" != "$EXPECTED_SHA256" ]]; then
-            printf 'Unexpected signing certificate. Expected %s, received %s\n' "$EXPECTED_SHA256" "${fingerprints[*]:-<none>}"
+          if certificate_output="$("$build_tools/apksigner" verify --verbose --print-certs "$APK_PATH" 2>&1)"; then
+            :
+          else
+            status=$?
+            printf 'apksigner verification failed (exit %s). Output:\n%s\n' "$status" "$certificate_output"
+            exit "$status"
+          fi
+
+          if ! fingerprint="$(awk '
+            BEGIN {
+              signer = "^[[:space:]]*(v[0-9]+([.][0-9]+)*[[:space:]]+)?signer([[:space:]]*#[[:space:]]*[0-9]+)?[[:space:]:]+"
+              label = "certificate[[:space:]]+sha-?256[[:space:]]+digest[[:space:]]*:"
+            }
+            {
+              line = tolower($0)
+              if (sub(signer label, "", line)) {
+                gsub(/[[:space:]:]/, "", line)
+                fingerprint = toupper(line)
+                count++
+              }
+            }
+            END {
+              if (count != 1 || length(fingerprint) != 64 || fingerprint !~ /^[0-9A-F]+$/) {
+                exit 1
+              }
+              print fingerprint
+            }' <<< "$certificate_output")"; then
+            printf 'Expected exactly one 64-digit signer certificate SHA-256 fingerprint. apksigner output:\n%s\n' "$certificate_output"
             exit 1
           fi
-          printf 'Verified signing certificate SHA-256: %s\n' "${fingerprints[0]}"
+          if [[ "$fingerprint" != "$EXPECTED_SHA256" ]]; then
+            printf 'Unexpected signing certificate. Expected %s, received %s\n' "$EXPECTED_SHA256" "$fingerprint"
+            exit 1
+          fi
+          printf 'Verified signing certificate SHA-256: %s\n' "$fingerprint"
           sha256sum "$APK_PATH"
 
       - name: Upload verified release APK
